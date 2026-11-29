@@ -42,9 +42,8 @@ Separa el frontend estático (React + Vite) del backend PostgreSQL gestionado co
 - [`supabase/seed.sql`](../supabase/seed.sql): catálogo, clientes y pedidos históricos iniciales.
 
 ### Pasos
-1. Crea un proyecto nuevo en **Supabase** y aplica las 3 migraciones en orden estricto (más `supabase/seed.sql` si deseas los datos iniciales).
-2. En **Supabase → Authentication → Users**, crea los usuarios reales y asigna su rol/empresa en **`app_metadata`** (`{ "role": "admin" }` o `{ "role": "cliente_b2b", "client_id": "cli-01" }`) junto con su fila en `public.profiles`.
-3. Importa el repositorio en **Vercel** y define las variables públicas del cliente:
+1. Crea un proyecto nuevo en **Supabase** y en **SQL Editor → New Query** ejecuta [`supabase/bootstrap_all_in_one.sql`](../supabase/bootstrap_all_in_one.sql) (incluye en un solo bloque las 3 migraciones, los datos demo y los 5 usuarios en `auth.users` / `profiles`), o aplica por separado las 3 migraciones + [`supabase/seed.sql`](../supabase/seed.sql).
+2. En **Vercel → Settings → Environment Variables**, define las variables públicas del cliente y pulsa **Redeploy**:
    - `VITE_DATA_PROVIDER=supabase`
    - `VITE_APP_ENV=production` (o `staging` si deseas conservar demo)
    - `VITE_SUPABASE_URL=https://<tu-proyecto>.supabase.co`

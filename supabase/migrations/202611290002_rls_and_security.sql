@@ -2,7 +2,8 @@
 -- Regla clave: nunca usar user_metadata ni auth.role(); usar TO authenticated + app_metadata / profiles protegidos
 
 create schema if not exists private;
-revoke all on schema private from public, anon, authenticated;
+revoke all on schema private from public, anon;
+grant usage on schema private to authenticated, service_role;
 
 -- Resuelve el rol confiable desde app_metadata del JWT o la tabla protegida profiles
 create or replace function private.current_app_role()
@@ -73,9 +74,16 @@ as $$
   select auth.uid() is not null and (select private.current_app_role()) = any(allowed_roles);
 $$;
 
-revoke execute on function private.current_app_role() from public, anon, authenticated, service_role;
-revoke execute on function private.current_client_id() from public, anon, authenticated, service_role;
-revoke execute on function private.has_role(text[]) from public, anon, authenticated, service_role;
+revoke execute on function private.current_app_role() from public, anon;
+grant execute on function private.current_app_role() to authenticated, service_role;
+revoke execute on function private.current_client_id() from public, anon;
+grant execute on function private.current_client_id() to authenticated, service_role;
+revoke execute on function private.has_role(text[]) from public, anon;
+grant execute on function private.has_role(text[]) to authenticated, service_role;
+
+grant usage on schema public to authenticated;
+grant select, insert, update on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
 
 -- Habilitar RLS en todas las tablas expuestas en public
 alter table public.clients enable row level security;
