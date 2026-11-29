@@ -1,3 +1,13 @@
+export type UserRole = 'admin' | 'comercial' | 'logistica' | 'cliente_b2b';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  clientId: string | null;
+}
+
 export type AppRoute =
   | 'dashboard'
   | 'inventario'
@@ -87,6 +97,8 @@ export interface CrmOpportunity {
   expectedCloseDate: string;
   source: 'Ejecutivo Comercial' | 'Portal B2B' | 'Licitación Privada' | 'Referido Industrial';
   notes: string;
+  quoteId?: string;
+  orderId?: string;
   updatedAt: string;
 }
 
@@ -105,6 +117,7 @@ export interface Quote {
   id: string;
   code: string;
   clientId: string;
+  opportunityId?: string;
   createdAt: string;
   validUntil: string;
   status: QuoteStatus;
@@ -147,6 +160,7 @@ export interface Order {
   clientId: string;
   quoteId?: string;
   quoteCode?: string;
+  opportunityId?: string;
   createdAt: string;
   promisedDate: string;
   actualDeliveryDate: string | null;
@@ -159,6 +173,28 @@ export interface Order {
   taxPEN: number;
   totalPEN: number;
   timeline: OrderTimelineEvent[];
+}
+
+export type InventoryMovementType =
+  | 'RESERVA'
+  | 'LIBERACION'
+  | 'DESPACHO'
+  | 'AJUSTE_POSITIVO'
+  | 'AJUSTE_NEGATIVO';
+
+export interface InventoryMovement {
+  id: string;
+  productId: string;
+  orderId?: string;
+  movementType: InventoryMovementType;
+  quantity: number;
+  physicalBefore: number;
+  physicalAfter: number;
+  reservedBefore: number;
+  reservedAfter: number;
+  reason: string;
+  actorName: string;
+  createdAt: string;
 }
 
 export type ShipmentStatus = 'En tránsito' | 'En aduana' | 'Nacionalizado' | 'En almacén';
@@ -182,14 +218,25 @@ export interface ImportShipment {
   itemSummary: string;
 }
 
+export interface AuditLogEntry {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  actorRole: string;
+  actorEmail?: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface MonthlyMetricPoint {
   monthKey: string;
   monthLabel: string;
   salesPEN: number;
   targetSalesPEN: number;
   ordersCount: number;
-  onTimeRatePercent: number;
-  importSurchargePercent: number;
+  onTimeRatePercent: number | null;
+  importSurchargePercent: number | null;
 }
 
 export interface OperationalAlert {
@@ -229,6 +276,7 @@ export interface AppDataset {
   quotes: Quote[];
   orders: Order[];
   shipments: ImportShipment[];
-  monthlyMetrics: MonthlyMetricPoint[];
+  inventoryMovements: InventoryMovement[];
+  auditLogs: AuditLogEntry[];
   notifications: AppNotification[];
 }

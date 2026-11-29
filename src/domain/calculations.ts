@@ -4,6 +4,7 @@ import type {
   KpiTargets,
   MonthlyMetricPoint,
   Order,
+  OrderStatus,
   Product,
   QuoteItem,
 } from '../types/domain';
@@ -15,6 +16,20 @@ export const DEFAULT_KPI_TARGETS: KpiTargets = {
   onTimeDeliveryPercent: 95,
   maxImportSurchargePercent: 10,
 };
+
+export const VALID_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  Pendiente: ['Confirmado', 'Cancelado'],
+  Confirmado: ['Preparación', 'Cancelado'],
+  Preparación: ['Despachado', 'Cancelado'],
+  Despachado: ['Entregado'],
+  Entregado: [],
+  Cancelado: [],
+};
+
+export function isValidOrderTransition(from: OrderStatus, to: OrderStatus): boolean {
+  if (from === to) return true;
+  return VALID_ORDER_TRANSITIONS[from]?.includes(to) ?? false;
+}
 
 export function getAvailableStock(product: Pick<Product, 'physicalStock' | 'reservedStock'>): number {
   return Math.max(0, product.physicalStock - product.reservedStock);
@@ -118,7 +133,9 @@ export function calculateImportLandedCost(
   };
 }
 
-export function isOrderDeliveredOnTime(order: Pick<Order, 'status' | 'promisedDate' | 'actualDeliveryDate'>): boolean | null {
+export function isOrderDeliveredOnTime(
+  order: Pick<Order, 'status' | 'promisedDate' | 'actualDeliveryDate'>
+): boolean | null {
   if (order.status !== 'Entregado' || !order.actualDeliveryDate) return null;
   return order.actualDeliveryDate <= order.promisedDate;
 }
