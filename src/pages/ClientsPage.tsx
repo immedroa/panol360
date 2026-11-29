@@ -38,6 +38,7 @@ export function ClientsPage() {
   const [creditLimitPEN, setCreditLimitPEN] = useState('100000');
   const [paymentTerms, setPaymentTerms] = useState('Crédito 30 días');
   const [formError, setFormError] = useState<string | null>(null);
+  const [formBusy, setFormBusy] = useState(false);
 
   useEffect(() => {
     if (selectedClientId) {
@@ -87,15 +88,11 @@ export function ClientsPage() {
     };
   }, [activeClient, dataset.opportunities, dataset.orders, dataset.quotes]);
 
-  const handleCreateClient = (e: React.FormEvent) => {
+  const handleCreateClient = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanRuc = ruc.trim();
     if (!validateRucPeru(cleanRuc)) {
       setFormError('Ingresa un RUC peruano válido de 11 dígitos (ej. inicia con 20 o 10).');
-      return;
-    }
-    if (dataset.clients.some((c) => c.ruc === cleanRuc)) {
-      setFormError(`Ya existe una empresa registrada con el RUC ${cleanRuc}.`);
       return;
     }
     if (!businessName.trim() || !address.trim()) {
@@ -103,28 +100,35 @@ export function ClientsPage() {
       return;
     }
 
-    addClient({
-      ruc: cleanRuc,
-      businessName: businessName.trim(),
-      tradeName: tradeName.trim() || businessName.trim(),
-      sector,
-      city: city.trim() || 'Lima',
-      address: address.trim(),
-      contactName: 'Área de Compras (Demo)',
-      contactRole: 'Contacto Comercial B2B',
-      contactEmail: `compras.demo@${cleanRuc}.example`,
-      contactPhone: '(01) 555-0100',
-      creditLimitPEN: Math.max(0, Number(creditLimitPEN) || 0),
-      paymentTerms,
-      status: 'Activo',
-    });
-
-    setRuc('');
-    setBusinessName('');
-    setTradeName('');
-    setAddress('');
+    setFormBusy(true);
     setFormError(null);
-    setCreateOpen(false);
+    try {
+      await addClient({
+        ruc: cleanRuc,
+        businessName: businessName.trim(),
+        tradeName: tradeName.trim() || businessName.trim(),
+        sector,
+        city: city.trim() || 'Lima',
+        address: address.trim(),
+        contactName: 'Área de Compras (Demo)',
+        contactRole: 'Contacto Comercial B2B',
+        contactEmail: `compras.demo@${cleanRuc}.example`,
+        contactPhone: '(01) 555-0100',
+        creditLimitPEN: Math.max(0, Number(creditLimitPEN) || 0),
+        paymentTerms,
+        status: 'Activo',
+      });
+
+      setRuc('');
+      setBusinessName('');
+      setTradeName('');
+      setAddress('');
+      setCreateOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'No se pudo registrar la empresa.');
+    } finally {
+      setFormBusy(false);
+    }
   };
 
   if (errorMessage) {
@@ -545,9 +549,9 @@ export function ClientsPage() {
             <Button variant="outline" onClick={() => setCreateOpen(false)}>
               Cancelar
             </Button>
-            <Button type="submit" variant="primary">
+            <Button type="submit" variant="primary" disabled={formBusy}>
               <Building2 className="h-3.5 w-3.5" />
-              Guardar cliente
+              {formBusy ? 'Guardando...' : 'Guardar cliente'}
             </Button>
           </div>
         </form>

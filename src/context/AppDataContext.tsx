@@ -1,23 +1,21 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { calculateImportLandedCost, calculateQuoteTotals, getInventoryStatus } from '../domain/calculations';
-import { getTodayLimaISO } from '../lib/utils';
-import { B2B_ACTIVE_CLIENT_ID, createInitialSeedDataset } from '../services/mockSeedData';
-import { appRepository } from '../services/repository';
+import { calculateImportLandedCost, getInventoryStatus } from '../domain/calculations';
+import { appRepository } from '../services/repositoryFactory';
 import type {
   AppDataset,
   AppRoute,
+  AuthUser,
   B2BCartItem,
   ClientCompany,
   CrmOpportunity,
   CrmStage,
   ImportShipment,
   OperationalAlert,
-  Order,
   OrderStatus,
   Product,
-  Quote,
   QuoteItem,
   QuoteStatus,
+  WarehouseName,
 } from '../types/domain';
 
 interface ToastBanner {
@@ -26,7 +24,24 @@ interface ToastBanner {
   message: string;
 }
 
+const EMPTY_DATASET: AppDataset = {
+  products: [],
+  clients: [],
+  opportunities: [],
+  quotes: [],
+  orders: [],
+  shipments: [],
+  inventoryMovements: [],
+  auditLogs: [],
+  notifications: [],
+};
+
 interface AppDataContextValue {
+  user: AuthUser | null;
+  authLoading: boolean;
+  login: (email: string, password: string) => Promise<AuthUser>;
+  logout: () => Promise<void>;
+
   dataset: AppDataset;
   isLoading: boolean;
   errorMessage: string | null;
@@ -37,23 +52,39 @@ interface AppDataContextValue {
   retryLoad: () => Promise<void>;
   resetDemoData: () => Promise<void>;
 
-  // Navigation helpers
   activeRoute: AppRoute;
   selectedOrderId: string | null;
   selectedClientId: string | null;
   selectedProductId: string | null;
   navigate: (route: AppRoute, options?: { orderId?: string; clientId?: string; productId?: string }) => void;
 
-  // Derived data
   operationalAlerts: OperationalAlert[];
   unreadNotificationsCount: number;
-  markAllNotificationsRead: () => void;
+  markAllNotificationsRead: () => Promise<void>;
 
-  // Domain actions
-  addProduct: (input: Omit<Product, 'id'>) => Product;
-  addClient: (input: Omit<ClientCompany, 'id' | 'createdAt'>) => ClientCompany;
-  addOpportunity: (input: Omit<CrmOpportunity, 'id' | 'code' | 'updatedAt'>) => CrmOpportunity;
-  moveOpportunityStage: (opportunityId: string, nextStage: CrmStage) => void;
+  addProduct: (input: {
+    sku: string;
+    name: string;
+    brand: string;
+    category: Product['category'];
+    unitPricePEN: number;
+    minStock: number;
+    warehouse: WarehouseName;
+    technicalSummary?: string;
+    initialPhysicalStock?: number;
+  }) => Promise<{ id: string; sku: string }>;
+
+  adjustInventory: (input: {
+    productId: string;
+    delta: number;
+    reason: string;
+    idempotencyKey: string;
+  }) => Promise<void>;
+
+  addClient: (input: Omit<ClientCompany, 'id' | 'createdAt'>) => Promise<{ id: string }>;
+  addOpportunity: (input: Omit<CrmOpportunity, 'id' | 'code' | 'updatedAt'>) => Promise<{ id: string; code: string }>;
+  moveOpportunityStage: (opportunityId: string, nextStage: CrmStage) => Promise<void>;
+
   addQuote: (input: {
     clientId: string;
     validUntil: string;
@@ -61,25 +92,31 @@ interface AppDataContextValue {
     globalDiscountPercent: number;
     notes: string;
     status: QuoteStatus;
-    source: 'Backoffice' | 'Portal B2B';
-  }) => Quote;
-  updateQuoteStatus: (quoteId: string, status: QuoteStatus) => void;
-  convertQuoteToOrder: (quoteId: string) => Order | null;
-  advanceOrderStatus: (orderId: string, nextStatus: OrderStatus, note?: string) => void;
-  addShipment: (input: Omit<ImportShipment, 'id' | 'code'>) => ImportShipment;
+  }) => Promise<{ id: string; code: string }>;
+  updateQuoteStatus: (quoteId: string, status: QuoteStatus) => Promise<void>;
+  convertQuoteToOrder: (quoteId: string) => Promise<{ orderId: string; orderCode: string }>;
 
-  // B2B Portal RFQ Cart
+  confirmOrder: (orderId: string, note?: string) => Promise<void>;
+  prepareOrder: (orderId: string, note?: string) => Promise<void>;
+  dispatchOrder: (orderId: string, note?: string) => Promise<void>;
+  deliverOrder: (orderId: string, actualDeliveryDate?: string, note?: string) => Promise<void>;
+  cancelOrder: (orderId: string, note?: string) => Promise<void>;
+
+  addShipment: (input: Omit<ImportShipment, 'id' | 'code'>) => Promise<{ id: string; code: string }>;
+
   b2bClientId: string;
   b2bCart: B2BCartItem[];
   addToB2BCart: (productId: string, qty?: number) => void;
   updateB2BCartQty: (productId: string, qty: number) => void;
   removeFromB2BCart: (productId: string) => void;
   clearB2BCart: () => void;
-  submitB2BQuoteRequest: (notes: string) => Quote | null;
+  submitB2BQuoteRequest: (
+    notes: string
+  ) => Promise<{ quoteId: string; quoteCode: string; opportunityId: string } | null>;
 
-  // Feedback toast
   toast: ToastBanner | null;
   dismissToast: () => void;
+  showErrorToast: (message: string) => void;
 }
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);
@@ -104,8 +141,10 @@ function parseRouteFromLocation(): AppRoute {
 }
 
 export function AppDataProvider({ children }: { children: React.ReactNode }) {
-  const [dataset, setDataset] = useState<AppDataset>(() => createInitialSeedDataset());
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [dataset, setDataset] = useState<AppDataset>(EMPTY_DATASET);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [simulatedLoading, setSimulatedLoading] = useState<boolean>(false);
   const [simulatedError, setSimulatedError] = useState<boolean>(false);
@@ -115,54 +154,63 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
 
-  const [b2bCart, setB2BCart] = useState<B2BCartItem[]>([
-    { productId: 'prod-01', quantity: 2 },
-    { productId: 'prod-03', quantity: 1 },
-  ]);
+  const [b2bCart, setB2BCart] = useState<B2BCartItem[]>([]);
   const [toast, setToast] = useState<ToastBanner | null>(null);
 
   const showToast = useCallback((message: string, tone: ToastBanner['tone'] = 'success') => {
-    const id = `toast-${Date.now()}`;
-    setToast({ id, tone, message });
+    setToast({ id: `toast-${Date.now()}`, tone, message });
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 4000);
+    const timer = window.setTimeout(() => setToast(null), 4500);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const loadFromRepo = useCallback(async () => {
+  const refreshDataset = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage(null);
     try {
       const loaded = await appRepository.loadDataset();
       setDataset(loaded);
-    } catch {
-      setErrorMessage('No se pudo cargar el repositorio local de demostración.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'No se pudo cargar la información operativa.'
+      );
     } finally {
       setIsLoading(false);
     }
   }, []);
 
+  // Bootstrap authenticated session
   useEffect(() => {
-    void loadFromRepo();
-  }, [loadFromRepo]);
+    let active = true;
+    (async () => {
+      setAuthLoading(true);
+      try {
+        const current = await appRepository.getCurrentUser();
+        if (!active) return;
+        setUser(current);
+        if (current) {
+          if (current.role === 'cliente_b2b' && window.location.pathname === '/') {
+            setActiveRoute('portal-b2b');
+            window.history.replaceState({}, '', '/portal-b2b');
+          }
+          await refreshDataset();
+        }
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [refreshDataset]);
 
   useEffect(() => {
-    const onPopState = () => {
-      setActiveRoute(parseRouteFromLocation());
-    };
+    const onPopState = () => setActiveRoute(parseRouteFromLocation());
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  const persistUpdate = useCallback((updater: (prev: AppDataset) => AppDataset) => {
-    setDataset((prev) => {
-      const next = updater(prev);
-      void appRepository.saveDataset(next);
-      return next;
-    });
   }, []);
 
   const navigate = useCallback(
@@ -180,279 +228,205 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const login = useCallback(
+    async (email: string, password: string): Promise<AuthUser> => {
+      const logged = await appRepository.login(email, password);
+      setUser(logged);
+      setB2BCart([]);
+      if (logged.role === 'cliente_b2b') {
+        navigate('portal-b2b');
+      } else {
+        navigate('dashboard');
+      }
+      await refreshDataset();
+      return logged;
+    },
+    [navigate, refreshDataset]
+  );
+
+  const logout = useCallback(async () => {
+    await appRepository.logout();
+    setUser(null);
+    setDataset(EMPTY_DATASET);
+    setB2BCart([]);
+    navigate('dashboard');
+  }, [navigate]);
+
   const resetDemoData = useCallback(async () => {
     setSimulatedError(false);
     setSimulatedLoading(false);
-    const fresh = await appRepository.resetDataset();
-    setDataset(fresh);
-    setB2BCart([
-      { productId: 'prod-01', quantity: 2 },
-      { productId: 'prod-03', quantity: 1 },
-    ]);
-    showToast('Datos de demostración restablecidos al estado inicial.', 'info');
-  }, [showToast]);
+    await appRepository.resetDemoData();
+    await refreshDataset();
+    setB2BCart([]);
+    showToast('Datos de demostración restablecidos correctamente.', 'info');
+  }, [refreshDataset, showToast]);
 
-  const markAllNotificationsRead = useCallback(() => {
-    persistUpdate((prev) => ({
-      ...prev,
-      notifications: prev.notifications.map((n) => ({ ...n, read: true })),
-    }));
-  }, [persistUpdate]);
+  const markAllNotificationsRead = useCallback(async () => {
+    await appRepository.markAllNotificationsRead();
+    await refreshDataset();
+  }, [refreshDataset]);
 
   const addProduct = useCallback(
-    (input: Omit<Product, 'id'>): Product => {
-      const created: Product = {
-        ...input,
-        id: `prod-${Date.now()}`,
-      };
-      persistUpdate((prev) => ({
-        ...prev,
-        products: [created, ...prev.products],
-      }));
-      showToast(`Producto ${created.sku} registrado en el catálogo prototipo.`);
-      return created;
+    async (input: {
+      sku: string;
+      name: string;
+      brand: string;
+      category: Product['category'];
+      unitPricePEN: number;
+      minStock: number;
+      warehouse: WarehouseName;
+      technicalSummary?: string;
+      initialPhysicalStock?: number;
+    }) => {
+      const res = await appRepository.createProduct(input);
+      await refreshDataset();
+      showToast(`Producto ${res.sku} registrado correctamente.`);
+      return res;
     },
-    [persistUpdate, showToast]
+    [refreshDataset, showToast]
+  );
+
+  const adjustInventory = useCallback(
+    async (input: { productId: string; delta: number; reason: string; idempotencyKey: string }) => {
+      const res = await appRepository.adjustInventory(input);
+      await refreshDataset();
+      showToast(
+        `Inventario actualizado (Físico: ${res.physicalStock} · Disponible: ${res.availableStock}).`
+      );
+    },
+    [refreshDataset, showToast]
   );
 
   const addClient = useCallback(
-    (input: Omit<ClientCompany, 'id' | 'createdAt'>): ClientCompany => {
-      const created: ClientCompany = {
-        ...input,
-        id: `cli-${Date.now()}`,
-        createdAt: getTodayLimaISO(),
-      };
-      persistUpdate((prev) => ({
-        ...prev,
-        clients: [created, ...prev.clients],
-      }));
-      showToast(`Empresa ${created.tradeName} agregada al directorio B2B.`);
-      return created;
+    async (input: Omit<ClientCompany, 'id' | 'createdAt'>) => {
+      const res = await appRepository.createClient(input);
+      await refreshDataset();
+      showToast(`Empresa ${input.tradeName || input.businessName} registrada.`);
+      return res;
     },
-    [persistUpdate, showToast]
+    [refreshDataset, showToast]
   );
 
   const addOpportunity = useCallback(
-    (input: Omit<CrmOpportunity, 'id' | 'code' | 'updatedAt'>): CrmOpportunity => {
-      const nextNum = 109 + dataset.opportunities.length;
-      const created: CrmOpportunity = {
-        ...input,
-        id: `opp-${Date.now()}`,
-        code: `CRM-2026-${nextNum}`,
-        updatedAt: getTodayLimaISO(),
-      };
-      persistUpdate((prev) => ({
-        ...prev,
-        opportunities: [created, ...prev.opportunities],
-      }));
-      showToast(`Oportunidad ${created.code} creada en etapa ${created.stage}.`);
-      return created;
+    async (input: Omit<CrmOpportunity, 'id' | 'code' | 'updatedAt'>) => {
+      const res = await appRepository.createOpportunity(input);
+      await refreshDataset();
+      showToast(`Oportunidad ${res.code} creada en etapa ${input.stage}.`);
+      return res;
     },
-    [dataset.opportunities.length, persistUpdate, showToast]
+    [refreshDataset, showToast]
   );
 
   const moveOpportunityStage = useCallback(
-    (opportunityId: string, nextStage: CrmStage) => {
-      const stageProb: Record<CrmStage, number> = {
-        Nuevo: 20,
-        Contactado: 35,
-        Cotizado: 55,
-        Negociación: 75,
-        Ganado: 100,
-        Perdido: 0,
-      };
-      persistUpdate((prev) => ({
-        ...prev,
-        opportunities: prev.opportunities.map((o) =>
-          o.id === opportunityId
-            ? { ...o, stage: nextStage, probability: stageProb[nextStage], updatedAt: getTodayLimaISO() }
-            : o
-        ),
-      }));
-      showToast(`Oportunidad movida a etapa "${nextStage}".`, 'info');
+    async (opportunityId: string, nextStage: CrmStage) => {
+      await appRepository.moveOpportunityStage(opportunityId, nextStage);
+      await refreshDataset();
+      showToast(`Oportunidad movida a "${nextStage}".`, 'info');
     },
-    [persistUpdate, showToast]
+    [refreshDataset, showToast]
   );
 
   const addQuote = useCallback(
-    (input: {
+    async (input: {
       clientId: string;
       validUntil: string;
       items: QuoteItem[];
       globalDiscountPercent: number;
       notes: string;
       status: QuoteStatus;
-      source: 'Backoffice' | 'Portal B2B';
-    }): Quote => {
-      const nextSeq = String(45 + dataset.quotes.length).padStart(3, '0');
-      const created: Quote = {
-        id: `cot-${Date.now()}`,
-        code: `COT-2026-${nextSeq}`,
-        clientId: input.clientId,
-        createdAt: getTodayLimaISO(),
-        validUntil: input.validUntil,
-        status: input.status,
-        items: input.items,
-        globalDiscountPercent: input.globalDiscountPercent,
-        taxRate: 0.18,
-        notes: input.notes,
-        source: input.source,
-      };
-      persistUpdate((prev) => ({
-        ...prev,
-        quotes: [created, ...prev.quotes],
-        notifications: [
-          {
-            id: `not-${Date.now()}`,
-            title:
-              input.source === 'Portal B2B'
-                ? `Nueva solicitud B2B ${created.code}`
-                : `Cotización ${created.code} creada`,
-            message: `Propuesta comercial registrada con ${created.items.length} ítem(s) en estado ${created.status}.`,
-            timeAgo: 'Ahora',
-            read: false,
-            targetRoute: 'cotizaciones',
-          },
-          ...prev.notifications,
-        ],
-      }));
-      showToast(`Cotización ${created.code} registrada correctamente.`);
-      return created;
+    }) => {
+      const res = await appRepository.createQuote(input);
+      await refreshDataset();
+      showToast(`Cotización ${res.code} registrada.`);
+      return res;
     },
-    [dataset.quotes.length, persistUpdate, showToast]
+    [refreshDataset, showToast]
   );
 
   const updateQuoteStatus = useCallback(
-    (quoteId: string, status: QuoteStatus) => {
-      persistUpdate((prev) => ({
-        ...prev,
-        quotes: prev.quotes.map((q) => (q.id === quoteId ? { ...q, status } : q)),
-      }));
+    async (quoteId: string, status: QuoteStatus) => {
+      await appRepository.updateQuoteStatus(quoteId, status);
+      await refreshDataset();
       showToast(`Estado de cotización actualizado a "${status}".`, 'info');
     },
-    [persistUpdate, showToast]
+    [refreshDataset, showToast]
   );
 
   const convertQuoteToOrder = useCallback(
-    (quoteId: string): Order | null => {
-      const quote = dataset.quotes.find((q) => q.id === quoteId);
-      if (!quote || quote.status !== 'Aceptada' || quote.convertedOrderId) return null;
-      const client = dataset.clients.find((c) => c.id === quote.clientId);
-      const totals = calculateQuoteTotals(quote.items, quote.globalDiscountPercent, quote.taxRate);
-      const todayISO = getTodayLimaISO();
-      const promised = new Date(`${todayISO}T12:00:00-05:00`);
-      promised.setDate(promised.getDate() + 5);
-      const promisedISO = promised.toISOString().slice(0, 10);
-
-      const nextOrderNum = 188 + dataset.orders.length;
-      const newOrder: Order = {
-        id: `ord-${Date.now()}`,
-        code: `PED-2026-${nextOrderNum}`,
-        clientId: quote.clientId,
-        quoteId: quote.id,
-        quoteCode: quote.code,
-        createdAt: todayISO,
-        promisedDate: promisedISO,
-        actualDeliveryDate: null,
-        status: 'Pendiente',
-        warehouse: 'Lima Ate Central',
-        shippingAddress: client?.address ?? 'Dirección comercial Lima',
-        items: quote.items.map((item) => ({ ...item })),
-        subtotalPEN: totals.subtotalPEN,
-        discountPEN: totals.lineDiscountsPEN + totals.globalDiscountPEN,
-        taxPEN: totals.taxPEN,
-        totalPEN: totals.totalPEN,
-        timeline: [
-          {
-            id: `ev-${Date.now()}`,
-            status: 'Pendiente',
-            timestamp: new Date().toISOString(),
-            actor: 'Backoffice Comercial',
-            note: `Pedido generado automáticamente desde cotización aprobada ${quote.code}.`,
-          },
-        ],
-      };
-
-      persistUpdate((prev) => ({
-        ...prev,
-        orders: [newOrder, ...prev.orders],
-        quotes: prev.quotes.map((q) =>
-          q.id === quoteId ? { ...q, convertedOrderId: newOrder.id } : q
-        ),
-        notifications: [
-          {
-            id: `not-${Date.now()}`,
-            title: `Pedido ${newOrder.code} creado desde ${quote.code}`,
-            message: `Listo para validación comercial y preparación logística.`,
-            timeAgo: 'Ahora',
-            read: false,
-            targetRoute: 'pedidos',
-          },
-          ...prev.notifications,
-        ],
-      }));
-      showToast(`Cotización ${quote.code} convertida en pedido ${newOrder.code}.`);
-      return newOrder;
+    async (quoteId: string) => {
+      const res = await appRepository.convertQuoteToOrder(quoteId);
+      await refreshDataset();
+      showToast(
+        res.idempotent
+          ? `Cotización ya convertida previamente en ${res.orderCode}.`
+          : `Pedido ${res.orderCode} generado desde cotización.`
+      );
+      return res;
     },
-    [dataset.clients, dataset.orders.length, dataset.quotes, persistUpdate, showToast]
+    [refreshDataset, showToast]
   );
 
-  const advanceOrderStatus = useCallback(
-    (orderId: string, nextStatus: OrderStatus, note?: string) => {
-      const todayISO = getTodayLimaISO();
-      persistUpdate((prev) => ({
-        ...prev,
-        orders: prev.orders.map((order) => {
-          if (order.id !== orderId) return order;
-          return {
-            ...order,
-            status: nextStatus,
-            actualDeliveryDate: nextStatus === 'Entregado' ? todayISO : order.actualDeliveryDate,
-            timeline: [
-              ...order.timeline,
-              {
-                id: `ev-${Date.now()}`,
-                status: nextStatus,
-                timestamp: new Date().toISOString(),
-                actor: 'Operaciones EL PAÑOL 360',
-                note: note?.trim() || `Estado actualizado a ${nextStatus}.`,
-              },
-            ],
-          };
-        }),
-      }));
-      showToast(`Pedido actualizado a estado "${nextStatus}".`, 'info');
+  const confirmOrder = useCallback(
+    async (orderId: string, note?: string) => {
+      await appRepository.confirmOrder(orderId, note);
+      await refreshDataset();
+      showToast('Pedido confirmado y stock reservado.');
     },
-    [persistUpdate, showToast]
+    [refreshDataset, showToast]
+  );
+
+  const prepareOrder = useCallback(
+    async (orderId: string, note?: string) => {
+      await appRepository.prepareOrder(orderId, note);
+      await refreshDataset();
+      showToast('Pedido pasado a preparación.', 'info');
+    },
+    [refreshDataset, showToast]
+  );
+
+  const dispatchOrder = useCallback(
+    async (orderId: string, note?: string) => {
+      await appRepository.dispatchOrder(orderId, note);
+      await refreshDataset();
+      showToast('Despacho registrado y stock físico descontado.');
+    },
+    [refreshDataset, showToast]
+  );
+
+  const deliverOrder = useCallback(
+    async (orderId: string, actualDeliveryDate?: string, note?: string) => {
+      await appRepository.deliverOrder(orderId, actualDeliveryDate, note);
+      await refreshDataset();
+      showToast('Entrega confirmada.');
+    },
+    [refreshDataset, showToast]
+  );
+
+  const cancelOrder = useCallback(
+    async (orderId: string, note?: string) => {
+      await appRepository.cancelOrder(orderId, note);
+      await refreshDataset();
+      showToast('Pedido cancelado y reserva liberada si correspondía.', 'info');
+    },
+    [refreshDataset, showToast]
   );
 
   const addShipment = useCallback(
-    (input: Omit<ImportShipment, 'id' | 'code'>): ImportShipment => {
-      const nextNum = String(24 + dataset.shipments.length).padStart(3, '0');
-      const created: ImportShipment = {
-        ...input,
-        id: `imp-${Date.now()}`,
-        code: `IMP-2026-${nextNum}`,
-      };
-      persistUpdate((prev) => ({
-        ...prev,
-        shipments: [created, ...prev.shipments],
-      }));
-      showToast(`Embarque ${created.code} registrado en el módulo de importaciones.`);
-      return created;
+    async (input: Omit<ImportShipment, 'id' | 'code'>) => {
+      const res = await appRepository.createShipment(input);
+      await refreshDataset();
+      showToast(`Embarque ${res.code} registrado.`);
+      return res;
     },
-    [dataset.shipments.length, persistUpdate, showToast]
+    [refreshDataset, showToast]
   );
 
-  // B2B Cart handlers
   const addToB2BCart = useCallback(
     (productId: string, qty = 1) => {
       setB2BCart((prev) => {
-        const existing = prev.find((item) => item.productId === productId);
+        const existing = prev.find((i) => i.productId === productId);
         if (existing) {
-          return prev.map((item) =>
-            item.productId === productId ? { ...item, quantity: item.quantity + qty } : item
-          );
+          return prev.map((i) => (i.productId === productId ? { ...i, quantity: i.quantity + qty } : i));
         }
         return [...prev, { productId, quantity: qty }];
       });
@@ -463,63 +437,38 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const updateB2BCartQty = useCallback((productId: string, qty: number) => {
     if (qty <= 0) {
-      setB2BCart((prev) => prev.filter((item) => item.productId !== productId));
+      setB2BCart((prev) => prev.filter((i) => i.productId !== productId));
       return;
     }
-    setB2BCart((prev) =>
-      prev.map((item) => (item.productId === productId ? { ...item, quantity: qty } : item))
-    );
+    setB2BCart((prev) => prev.map((i) => (i.productId === productId ? { ...i, quantity: qty } : i)));
   }, []);
 
   const removeFromB2BCart = useCallback((productId: string) => {
-    setB2BCart((prev) => prev.filter((item) => item.productId !== productId));
+    setB2BCart((prev) => prev.filter((i) => i.productId !== productId));
   }, []);
 
-  const clearB2BCart = useCallback(() => {
-    setB2BCart([]);
-  }, []);
+  const clearB2BCart = useCallback(() => setB2BCart([]), []);
+
+  const b2bClientId = user?.clientId ?? dataset.clients[0]?.id ?? 'cli-01';
 
   const submitB2BQuoteRequest = useCallback(
-    (notes: string): Quote | null => {
+    async (notes: string) => {
       if (b2bCart.length === 0) return null;
-      const items: QuoteItem[] = b2bCart
-        .map((c) => {
-          const product = dataset.products.find((p) => p.id === c.productId);
-          if (!product) return null;
-          return {
-            productId: product.id,
-            sku: product.sku,
-            productName: product.name,
-            quantity: c.quantity,
-            unitPricePEN: product.unitPricePEN,
-            discountPercent: 0,
-          };
-        })
-        .filter((x): x is QuoteItem => x !== null);
-
-      if (items.length === 0) return null;
-      const todayISO = getTodayLimaISO();
-      const valid = new Date(`${todayISO}T12:00:00-05:00`);
-      valid.setDate(valid.getDate() + 10);
-
-      const created = addQuote({
-        clientId: B2B_ACTIVE_CLIENT_ID,
-        validUntil: valid.toISOString().slice(0, 10),
-        items,
-        globalDiscountPercent: 0,
-        notes:
-          notes.trim() ||
-          'Solicitud de cotización B2B enviada desde el portal de clientes (sin pago en línea).',
-        status: 'Enviada',
-        source: 'Portal B2B',
+      const res = await appRepository.submitB2BQuoteRequest({
+        clientId: user?.role === 'cliente_b2b' ? undefined : b2bClientId,
+        items: b2bCart,
+        notes,
       });
       setB2BCart([]);
-      return created;
+      await refreshDataset();
+      showToast(`Solicitud B2B ${res.quoteCode} enviada al Backoffice y CRM.`);
+      return res;
     },
-    [addQuote, b2bCart, dataset.products]
+    [b2bCart, b2bClientId, refreshDataset, showToast, user?.role]
   );
 
   const operationalAlerts = useMemo<OperationalAlert[]>(() => {
+    if (user?.role === 'cliente_b2b') return [];
     const alerts: OperationalAlert[] = [];
 
     const criticalProducts = dataset.products.filter((p) => {
@@ -584,7 +533,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     }
 
     return alerts;
-  }, [dataset.clients, dataset.orders, dataset.products, dataset.quotes, dataset.shipments]);
+  }, [dataset.clients, dataset.orders, dataset.products, dataset.quotes, dataset.shipments, user?.role]);
 
   const unreadNotificationsCount = useMemo(
     () => dataset.notifications.filter((n) => !n.read).length,
@@ -592,6 +541,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value: AppDataContextValue = {
+    user,
+    authLoading,
+    login,
+    logout,
     dataset,
     isLoading: isLoading || simulatedLoading,
     errorMessage: simulatedError
@@ -603,7 +556,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     setSimulatedError,
     retryLoad: async () => {
       setSimulatedError(false);
-      await loadFromRepo();
+      await refreshDataset();
     },
     resetDemoData,
     activeRoute,
@@ -615,15 +568,20 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     unreadNotificationsCount,
     markAllNotificationsRead,
     addProduct,
+    adjustInventory,
     addClient,
     addOpportunity,
     moveOpportunityStage,
     addQuote,
     updateQuoteStatus,
     convertQuoteToOrder,
-    advanceOrderStatus,
+    confirmOrder,
+    prepareOrder,
+    dispatchOrder,
+    deliverOrder,
+    cancelOrder,
     addShipment,
-    b2bClientId: B2B_ACTIVE_CLIENT_ID,
+    b2bClientId,
     b2bCart,
     addToB2BCart,
     updateB2BCartQty,
@@ -632,6 +590,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     submitB2BQuoteRequest,
     toast,
     dismissToast: () => setToast(null),
+    showErrorToast: (message: string) => showToast(message, 'error'),
   };
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

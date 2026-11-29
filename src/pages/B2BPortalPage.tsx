@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   ClipboardList,
+  LogOut,
   Minus,
   Package,
   Plus,
@@ -25,7 +26,7 @@ import {
   IGV_RATE_PERU,
 } from '../domain/calculations';
 import { formatDatePE, formatDateTimePE, formatPEN } from '../lib/utils';
-import { HERO_WAREHOUSE_IMAGE } from '../services/mockSeedData';
+import { HERO_WAREHOUSE_IMAGE } from '../lib/assets';
 import type { OrderStatus, Product, ProductCategory, QuoteItem } from '../types/domain';
 
 type PortalTab = 'catalogo' | 'pedidos';
@@ -50,6 +51,8 @@ const ORDER_TONES: Record<OrderStatus, StatusTone> = {
 
 export function B2BPortalPage() {
   const {
+    user,
+    logout,
     dataset,
     b2bClientId,
     b2bCart,
@@ -62,6 +65,7 @@ export function B2BPortalPage() {
     dismissToast,
   } = useAppData();
 
+  const isClientOnly = user?.role === 'cliente_b2b';
   const [activeTab, setActiveTab] = useState<PortalTab>('catalogo');
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('Todas');
@@ -69,6 +73,8 @@ export function B2BPortalPage() {
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [rfqNotes, setRfqNotes] = useState('');
+  const [rfqBusy, setRfqBusy] = useState(false);
+  const [rfqError, setRfqError] = useState<string | null>(null);
   const [submittedQuoteCode, setSubmittedQuoteCode] = useState<string | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
@@ -134,12 +140,20 @@ export function B2BPortalPage() {
     [buyerCompany?.id, dataset.orders]
   );
 
-  const handleSubmitRfq = (e: React.FormEvent) => {
+  const handleSubmitRfq = async (e: React.FormEvent) => {
     e.preventDefault();
-    const created = submitB2BQuoteRequest(rfqNotes);
-    if (created) {
-      setSubmittedQuoteCode(created.code);
-      setRfqNotes('');
+    setRfqBusy(true);
+    setRfqError(null);
+    try {
+      const created = await submitB2BQuoteRequest(rfqNotes);
+      if (created) {
+        setSubmittedQuoteCode(created.quoteCode);
+        setRfqNotes('');
+      }
+    } catch (err) {
+      setRfqError(err instanceof Error ? err.message : 'No se pudo enviar la solicitud.');
+    } finally {
+      setRfqBusy(false);
     }
   };
 
@@ -181,27 +195,39 @@ export function B2BPortalPage() {
             >
               Mis Pedidos ({buyerOrders.length})
             </button>
-            <button
-              type="button"
-              onClick={() => navigate('dashboard')}
-              className="whitespace-nowrap shrink-0 text-[#64748B] hover:text-[#14283F] transition-colors"
-            >
-              Volver al Backoffice
-            </button>
+            {!isClientOnly && (
+              <button
+                type="button"
+                onClick={() => navigate('dashboard')}
+                className="whitespace-nowrap shrink-0 text-[#64748B] hover:text-[#14283F] transition-colors"
+              >
+                Volver al Backoffice
+              </button>
+            )}
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
-          <div className="shrink-0">
+          {/* Zone 3: Primary Action + Session */}
+          <div className="flex items-center gap-2 shrink-0">
             <Button
               variant="primary"
               size="sm"
               onClick={() => {
                 setSubmittedQuoteCode(null);
+                setRfqError(null);
                 setCartOpen(true);
               }}
             >
               <ShoppingBag className="h-3.5 w-3.5" />
               Cotización ({totalCartItems})
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void logout()}
+              aria-label="Cerrar sesión"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Salir</span>
             </Button>
           </div>
         </div>
@@ -225,14 +251,16 @@ export function B2BPortalPage() {
             Mis Pedidos ({buyerOrders.length})
           </button>
         </div>
-        <button
-          type="button"
-          onClick={() => navigate('dashboard')}
-          className="inline-flex items-center gap-1 font-medium text-[#14283F]"
-        >
-          <ArrowLeft className="h-3 w-3" />
-          Backoffice
-        </button>
+        {!isClientOnly && (
+          <button
+            type="button"
+            onClick={() => navigate('dashboard')}
+            className="inline-flex items-center gap-1 font-medium text-[#14283F]"
+          >
+            <ArrowLeft className="h-3 w-3" />
+            Backoffice
+          </button>
+        )}
       </div>
 
       <main className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 space-y-8">
@@ -602,16 +630,18 @@ export function B2BPortalPage() {
               <Button variant="primary" size="sm" onClick={() => setCartOpen(false)}>
                 Seguir en el Portal B2B
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setCartOpen(false);
-                  navigate('cotizaciones');
-                }}
-              >
-                Ver en Backoffice · Cotizaciones
-              </Button>
+              {!isClientOnly && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setCartOpen(false);
+                    navigate('cotizaciones');
+                  }}
+                >
+                  Ver en Backoffice · Cotizaciones
+                </Button>
+              )}
             </div>
           </div>
         ) : cartLines.length === 0 ? (
@@ -623,6 +653,11 @@ export function B2BPortalPage() {
           />
         ) : (
           <form onSubmit={handleSubmitRfq} className="space-y-5">
+            {rfqError && (
+              <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-[#DC2626]">
+                {rfqError}
+              </div>
+            )}
             <ul className="divide-y divide-slate-100 rounded-md border border-slate-200">
               {cartLines.map(({ product, quantity }) => (
                 <li key={product.id} className="flex items-start justify-between gap-3 p-3 text-xs">
@@ -696,8 +731,8 @@ export function B2BPortalPage() {
               </p>
             </div>
 
-            <Button type="submit" variant="primary" className="w-full">
-              Enviar solicitud de cotización
+            <Button type="submit" variant="primary" className="w-full" disabled={rfqBusy}>
+              {rfqBusy ? 'Enviando solicitud...' : 'Enviar solicitud de cotización'}
             </Button>
           </form>
         )}

@@ -9,7 +9,7 @@ import { ProductImage } from '../components/ui/product-image';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/states';
 import { useAppData } from '../context/AppDataContext';
 import { getAvailableStock, getInventoryStatus } from '../domain/calculations';
-import { formatPEN } from '../lib/utils';
+import { formatDateTimePE, formatPEN } from '../lib/utils';
 import type { InventoryStatus, Product, ProductCategory, WarehouseName } from '../types/domain';
 
 const CATEGORIES: ProductCategory[] = [
@@ -33,7 +33,16 @@ const STATUS_TONES: Record<InventoryStatus, StatusTone> = {
 const PAGE_SIZE = 7;
 
 export function InventoryPage() {
-  const { dataset, isLoading, errorMessage, retryLoad, addProduct, selectedProductId } = useAppData();
+  const {
+    user,
+    dataset,
+    isLoading,
+    errorMessage,
+    retryLoad,
+    addProduct,
+    adjustInventory,
+    selectedProductId,
+  } = useAppData();
 
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('Todas');
@@ -41,8 +50,14 @@ export function InventoryPage() {
   const [statusFilter, setStatusFilter] = useState<string>('Todos');
   const [page, setPage] = useState(1);
 
-  const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [detailProductId, setDetailProductId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+
+  // Adjustment form state
+  const [adjustDelta, setAdjustDelta] = useState('5');
+  const [adjustReason, setAdjustReason] = useState('');
+  const [adjustError, setAdjustError] = useState<string | null>(null);
+  const [adjustBusy, setAdjustBusy] = useState(false);
 
   // Form state
   const [sku, setSku] = useState('');
@@ -52,15 +67,29 @@ export function InventoryPage() {
   const [warehouse, setWarehouse] = useState<WarehouseName>('Lima Ate Central');
   const [unitPricePEN, setUnitPricePEN] = useState('');
   const [minStock, setMinStock] = useState('5');
+  const [initialStock, setInitialStock] = useState('0');
   const [technicalSummary, setTechnicalSummary] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [formBusy, setFormBusy] = useState(false);
+
+  const detailProduct = useMemo(
+    () => (detailProductId ? dataset.products.find((p) => p.id === detailProductId) ?? null : null),
+    [dataset.products, detailProductId]
+  );
+
+  const productMovements = useMemo(
+    () =>
+      detailProduct
+        ? dataset.inventoryMovements.filter((m) => m.productId === detailProduct.id)
+        : [],
+    [dataset.inventoryMovements, detailProduct]
+  );
 
   useEffect(() => {
     if (selectedProductId) {
-      const found = dataset.products.find((p) => p.id === selectedProductId);
-      if (found) setDetailProduct(found);
+      setDetailProductId(selectedProductId);
     }
-  }, [dataset.products, selectedProductId]);
+  }, [selectedProductId]);
 
   const filteredProducts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -101,63 +130,88 @@ export function InventoryPage() {
     return { totalUnits, totalReserved, totalAvailable: Math.max(0, totalUnits - totalReserved), critical };
   }, [dataset.products]);
 
-  const handleCreateProduct = (e: React.FormEvent) => {
+  const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanSku = sku.trim().toUpperCase();
     const cleanName = name.trim();
     const cleanBrand = brand.trim();
     const parsedPrice = Number(unitPricePEN);
     const parsedMin = Number(minStock);
+    const parsedInitial = Number(initialStock);
 
     if (!cleanSku || !cleanName || !cleanBrand) {
       setFormError('Completa los campos obligatorios: SKU, nombre y marca.');
-      return;
-    }
-    if (dataset.products.some((p) => p.sku.toUpperCase() === cleanSku)) {
-      setFormError(`Ya existe un producto registrado con el SKU ${cleanSku}.`);
       return;
     }
     if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
       setFormError('Ingresa un precio unitario válido en PEN mayor a 0.');
       return;
     }
-    if (!Number.isFinite(parsedMin) || parsedMin < 0) {
-      setFormError('El stock mínimo debe ser un número mayor o igual a 0.');
+    if (!Number.isFinite(parsedMin) || parsedMin < 0 || !Number.isFinite(parsedInitial) || parsedInitial < 0) {
+      setFormError('Los valores de stock no pueden ser negativos.');
       return;
     }
 
-    // Nota de alcance fase 1: el alta registra el maestro del catálogo; los movimientos críticos
-    // de stock físico/kardex se operarán vía servidor/Supabase o integración Odoo en fase 2.
-    addProduct({
-      sku: cleanSku,
-      name: cleanName,
-      brand: cleanBrand,
-      category,
-      unitPricePEN: parsedPrice,
-      physicalStock: 0,
-      reservedStock: 0,
-      minStock: Math.round(parsedMin),
-      warehouse,
-      unitOfMeasure: 'Unidad',
-      leadTimeDays: 3,
-      technicalSummary:
-        technicalSummary.trim() || 'Registro maestro de catálogo industrial pendiente de ingreso de almacén.',
-      specs: {
-        Almacén: warehouse,
-        Categoría: category,
-        Estado: 'Maestro registrado (pendiente recepción)',
-      },
-    });
-
-    setSku('');
-    setName('');
-    setBrand('');
-    setUnitPricePEN('');
-    setMinStock('5');
-    setTechnicalSummary('');
+    setFormBusy(true);
     setFormError(null);
-    setCreateOpen(false);
-    setPage(1);
+    try {
+      await addProduct({
+        sku: cleanSku,
+        name: cleanName,
+        brand: cleanBrand,
+        category,
+        unitPricePEN: parsedPrice,
+        minStock: Math.round(parsedMin),
+        initialPhysicalStock: Math.round(parsedInitial),
+        warehouse,
+        technicalSummary:
+          technicalSummary.trim() || 'Registro maestro de catálogo industrial.',
+      });
+
+      setSku('');
+      setName('');
+      setBrand('');
+      setUnitPricePEN('');
+      setMinStock('5');
+      setInitialStock('0');
+      setTechnicalSummary('');
+      setCreateOpen(false);
+      setPage(1);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'No se pudo registrar el producto.');
+    } finally {
+      setFormBusy(false);
+    }
+  };
+
+  const handleAdjustStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detailProduct) return;
+    const deltaNum = Number(adjustDelta);
+    if (!Number.isInteger(deltaNum) || deltaNum === 0) {
+      setAdjustError('Ingresa una variación entera distinta de 0 (ej. 5 o -2).');
+      return;
+    }
+    if (adjustReason.trim().length < 3) {
+      setAdjustError('Ingresa un motivo válido para auditar el movimiento.');
+      return;
+    }
+    setAdjustBusy(true);
+    setAdjustError(null);
+    try {
+      await adjustInventory({
+        productId: detailProduct.id,
+        delta: deltaNum,
+        reason: adjustReason.trim(),
+        idempotencyKey: `ui:${detailProduct.id}:${Date.now()}`,
+      });
+      setAdjustDelta('5');
+      setAdjustReason('');
+    } catch (err) {
+      setAdjustError(err instanceof Error ? err.message : 'No se pudo ajustar el inventario.');
+    } finally {
+      setAdjustBusy(false);
+    }
   };
 
   const resetFilters = () => {
@@ -364,7 +418,10 @@ export function InventoryPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => setDetailProduct(product)}
+                          onClick={() => {
+                            setAdjustError(null);
+                            setDetailProductId(product.id);
+                          }}
                           aria-label={`Ver detalle de ${product.sku}`}
                         >
                           <Eye className="h-3.5 w-3.5" />
@@ -497,7 +554,7 @@ export function InventoryPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <FieldLabel htmlFor="prod-price" required>
                 Precio referencial (PEN)
@@ -525,6 +582,17 @@ export function InventoryPage() {
                 onChange={(e) => setMinStock(e.target.value)}
               />
             </div>
+            <div>
+              <FieldLabel htmlFor="prod-init-stock">Stock físico inicial</FieldLabel>
+              <Input
+                id="prod-init-stock"
+                type="number"
+                min="0"
+                step="1"
+                value={initialStock}
+                onChange={(e) => setInitialStock(e.target.value)}
+              />
+            </div>
           </div>
 
           <div>
@@ -540,8 +608,7 @@ export function InventoryPage() {
           <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-[#64748B]">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#14283F]" />
             <span>
-              En esta primera iteración académica no se ejecutan ajustes directos de stock desde el cliente.
-              El producto se crea con stock inicial 0 para ingreso posterior en almacén/ERP.
+              Validación ejecutada en servidor: evita SKUs duplicados, precios inválidos o cantidades negativas.
             </span>
           </div>
 
@@ -549,8 +616,8 @@ export function InventoryPage() {
             <Button variant="outline" onClick={() => setCreateOpen(false)}>
               Cancelar
             </Button>
-            <Button type="submit" variant="primary">
-              Registrar producto
+            <Button type="submit" variant="primary" disabled={formBusy}>
+              {formBusy ? 'Guardando...' : 'Registrar producto'}
             </Button>
           </div>
         </form>
@@ -559,7 +626,10 @@ export function InventoryPage() {
       {/* Product Detail Drawer */}
       <Dialog
         open={Boolean(detailProduct)}
-        onClose={() => setDetailProduct(null)}
+        onClose={() => {
+          setDetailProductId(null);
+          setAdjustError(null);
+        }}
         variant="drawer"
         size="md"
         title={detailProduct ? `${detailProduct.sku} · Detalle de producto` : 'Detalle de producto'}
@@ -633,10 +703,89 @@ export function InventoryPage() {
               </dl>
             </div>
 
-            <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] text-[#64748B]">
-              Movimientos críticos de ingreso, salida o transferencia de inventario deshabilitados en el
-              cliente en esta fase académica. Preparado para RPC transaccional en Supabase / Odoo.
-            </p>
+            {(user?.role === 'admin' || user?.role === 'logistica') ? (
+              <form
+                onSubmit={handleAdjustStock}
+                className="space-y-3 rounded-md border border-slate-200 bg-slate-50/70 p-4 text-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="font-semibold text-[#0F172A]">Ajuste autorizado de inventario</h4>
+                  <span className="text-[11px] text-[#64748B]">Atómico e idempotente</span>
+                </div>
+                {adjustError && (
+                  <div
+                    role="alert"
+                    className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-[#DC2626]"
+                  >
+                    {adjustError}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <FieldLabel htmlFor="adj-delta" required>
+                      Variación (+/-)
+                    </FieldLabel>
+                    <Input
+                      id="adj-delta"
+                      type="number"
+                      step="1"
+                      value={adjustDelta}
+                      onChange={(e) => setAdjustDelta(e.target.value)}
+                      className="h-8 font-mono"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <FieldLabel htmlFor="adj-reason" required>
+                      Motivo auditado
+                    </FieldLabel>
+                    <Input
+                      id="adj-reason"
+                      value={adjustReason}
+                      onChange={(e) => setAdjustReason(e.target.value)}
+                      placeholder="Ej. Recepción guía / Conteo físico"
+                      className="h-8"
+                    />
+                  </div>
+                </div>
+                <Button type="submit" variant="navy" size="sm" disabled={adjustBusy}>
+                  {adjustBusy ? 'Aplicando ajuste...' : 'Registrar ajuste de stock'}
+                </Button>
+              </form>
+            ) : (
+              <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] text-[#64748B]">
+                Los ajustes directos de inventario están restringidos a los roles Administración y Logística.
+              </p>
+            )}
+
+            <div>
+              <h4 className="mb-2 text-xs font-semibold text-[#0F172A]">
+                Movimientos de inventario ({productMovements.length})
+              </h4>
+              {productMovements.length === 0 ? (
+                <p className="rounded-md border border-slate-100 p-3 text-xs text-[#64748B]">
+                  Sin movimientos registrados aún para este SKU.
+                </p>
+              ) : (
+                <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 text-xs">
+                  {productMovements.slice(0, 8).map((m) => (
+                    <li key={m.id} className="px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-semibold text-[#14283F]">
+                          {m.movementType} ({m.quantity} und.)
+                        </span>
+                        <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
+                          {formatDateTimePE(m.createdAt)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[#0F172A]">{m.reason}</p>
+                      <p className="mt-0.5 font-mono text-[11px] text-[#64748B] tabular-nums">
+                        Físico: {m.physicalBefore}→{m.physicalAfter} · Reservado: {m.reservedBefore}→{m.reservedAfter} · {m.actorName}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
         )}
       </Dialog>

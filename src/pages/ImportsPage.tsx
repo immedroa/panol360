@@ -33,6 +33,7 @@ export function ImportsPage() {
   const [customsUSD, setCustomsUSD] = useState('1580');
   const [otherLogisticsUSD, setOtherLogisticsUSD] = useState('420');
   const [formError, setFormError] = useState<string | null>(null);
+  const [formBusy, setFormBusy] = useState(false);
 
   const liveBreakdown = useMemo(
     () =>
@@ -63,7 +64,7 @@ export function ImportsPage() {
     return { totalFobUSD, totalLogisticsUSD, avgSurcharge, overTargetCount };
   }, [dataset.shipments]);
 
-  const handleRegisterShipment = (e: React.FormEvent) => {
+  const handleRegisterShipment = async (e: React.FormEvent) => {
     e.preventDefault();
     const fob = Number(fobUSD);
     if (!supplierName.trim() || !itemSummary.trim()) {
@@ -74,23 +75,30 @@ export function ImportsPage() {
       setFormError('El valor FOB en USD debe ser mayor a 0.');
       return;
     }
-    addShipment({
-      supplierName: supplierName.trim(),
-      originCountry: originCountry.trim() || 'Internacional',
-      incoterm,
-      destinationPort: 'Puerto del Callao',
-      exchangeRatePEN: Math.max(1, Number(exchangeRatePEN) || 3.75),
-      fobUSD: fob,
-      freightUSD: Math.max(0, Number(freightUSD) || 0),
-      insuranceUSD: Math.max(0, Number(insuranceUSD) || 0),
-      customsUSD: Math.max(0, Number(customsUSD) || 0),
-      otherLogisticsUSD: Math.max(0, Number(otherLogisticsUSD) || 0),
-      status: 'En tránsito',
-      etaDate,
-      arrivalDate: null,
-      itemSummary: itemSummary.trim(),
-    });
+    setFormBusy(true);
     setFormError(null);
+    try {
+      await addShipment({
+        supplierName: supplierName.trim(),
+        originCountry: originCountry.trim() || 'Internacional',
+        incoterm,
+        destinationPort: 'Puerto del Callao',
+        exchangeRatePEN: Math.max(1, Number(exchangeRatePEN) || 3.75),
+        fobUSD: fob,
+        freightUSD: Math.max(0, Number(freightUSD) || 0),
+        insuranceUSD: Math.max(0, Number(insuranceUSD) || 0),
+        customsUSD: Math.max(0, Number(customsUSD) || 0),
+        otherLogisticsUSD: Math.max(0, Number(otherLogisticsUSD) || 0),
+        status: 'En tránsito',
+        etaDate,
+        arrivalDate: null,
+        itemSummary: itemSummary.trim(),
+      });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'No se pudo registrar el embarque.');
+    } finally {
+      setFormBusy(false);
+    }
   };
 
   if (errorMessage) {
@@ -376,9 +384,9 @@ export function ImportsPage() {
                 </dl>
               </div>
 
-              <Button type="submit" variant="primary" className="mt-4 w-full">
+              <Button type="submit" variant="primary" className="mt-4 w-full" disabled={formBusy}>
                 <Plus className="h-3.5 w-3.5" />
-                Registrar embarque
+                {formBusy ? 'Registrando...' : 'Registrar embarque'}
               </Button>
             </div>
           </form>

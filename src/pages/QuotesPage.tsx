@@ -37,6 +37,8 @@ export function QuotesPage() {
   const [statusFilter, setStatusFilter] = useState<string>('Todas');
   const [detailQuoteId, setDetailQuoteId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [busyQuoteId, setBusyQuoteId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Builder state
   const [clientId, setClientId] = useState(dataset.clients[0]?.id ?? '');
@@ -115,7 +117,7 @@ export function QuotesPage() {
     });
   };
 
-  const handleCreateQuote = (status: QuoteStatus) => {
+  const handleCreateQuote = async (status: QuoteStatus) => {
     if (!clientId) {
       setFormError('Selecciona una empresa cliente.');
       return;
@@ -124,26 +126,50 @@ export function QuotesPage() {
       setFormError('Agrega al menos un producto a la cotización.');
       return;
     }
-    addQuote({
-      clientId,
-      validUntil,
-      items: draftItems,
-      globalDiscountPercent: Number(globalDiscount) || 0,
-      notes: notes.trim() || 'Cotización comercial sujeta a disponibilidad en almacén.',
-      status,
-      source: 'Backoffice',
-    });
+    setBusyQuoteId('create');
     setFormError(null);
-    setNotes('');
-    setGlobalDiscount('0');
-    setCreateOpen(false);
+    try {
+      await addQuote({
+        clientId,
+        validUntil,
+        items: draftItems,
+        globalDiscountPercent: Number(globalDiscount) || 0,
+        notes: notes.trim() || 'Cotización comercial sujeta a disponibilidad en almacén.',
+        status,
+      });
+      setNotes('');
+      setGlobalDiscount('0');
+      setCreateOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'No se pudo crear la cotización.');
+    } finally {
+      setBusyQuoteId(null);
+    }
   };
 
-  const handleConvert = (quoteId: string) => {
-    const createdOrder = convertQuoteToOrder(quoteId);
-    if (createdOrder) {
+  const handleStatusChange = async (quoteId: string, status: QuoteStatus) => {
+    setBusyQuoteId(quoteId);
+    setActionError(null);
+    try {
+      await updateQuoteStatus(quoteId, status);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'No se pudo actualizar el estado.');
+    } finally {
+      setBusyQuoteId(null);
+    }
+  };
+
+  const handleConvert = async (quoteId: string) => {
+    setBusyQuoteId(quoteId);
+    setActionError(null);
+    try {
+      const createdOrder = await convertQuoteToOrder(quoteId);
       setDetailQuoteId(null);
-      navigate('pedidos', { orderId: createdOrder.id });
+      navigate('pedidos', { orderId: createdOrder.orderId });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'No se pudo convertir la cotización.');
+    } finally {
+      setBusyQuoteId(null);
     }
   };
 
@@ -170,6 +196,12 @@ export function QuotesPage() {
           Nueva cotización
         </Button>
       </div>
+
+      {actionError && (
+        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-[#DC2626]">
+          {actionError}
+        </div>
+      )}
 
       {/* Filters */}
       <Card>
@@ -271,11 +303,12 @@ export function QuotesPage() {
                             <Button
                               variant="primary"
                               size="sm"
-                              onClick={() => handleConvert(quote.id)}
+                              disabled={busyQuoteId === quote.id}
+                              onClick={() => void handleConvert(quote.id)}
                               aria-label={`Convertir ${quote.code} en pedido`}
                             >
                               <ArrowRightCircle className="h-3.5 w-3.5" />
-                              Convertir en pedido
+                              {busyQuoteId === quote.id ? 'Convirtiendo...' : 'Convertir en pedido'}
                             </Button>
                           )}
                           <Button
@@ -333,7 +366,8 @@ export function QuotesPage() {
                     <Button
                       variant="navy"
                       size="sm"
-                      onClick={() => updateQuoteStatus(detailQuote.id, 'Enviada')}
+                      disabled={busyQuoteId === detailQuote.id}
+                      onClick={() => void handleStatusChange(detailQuote.id, 'Enviada')}
                     >
                       Marcar Enviada
                     </Button>
@@ -343,14 +377,16 @@ export function QuotesPage() {
                       <Button
                         variant="primary"
                         size="sm"
-                        onClick={() => updateQuoteStatus(detailQuote.id, 'Aceptada')}
+                        disabled={busyQuoteId === detailQuote.id}
+                        onClick={() => void handleStatusChange(detailQuote.id, 'Aceptada')}
                       >
                         Marcar Aceptada
                       </Button>
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => updateQuoteStatus(detailQuote.id, 'Rechazada')}
+                        disabled={busyQuoteId === detailQuote.id}
+                        onClick={() => void handleStatusChange(detailQuote.id, 'Rechazada')}
                       >
                         Rechazar
                       </Button>
@@ -360,7 +396,8 @@ export function QuotesPage() {
                     <Button
                       variant="primary"
                       size="sm"
-                      onClick={() => handleConvert(detailQuote.id)}
+                      disabled={busyQuoteId === detailQuote.id}
+                      onClick={() => void handleConvert(detailQuote.id)}
                     >
                       <ArrowRightCircle className="h-3.5 w-3.5" />
                       Convertir en pedido
@@ -658,10 +695,10 @@ export function QuotesPage() {
             <Button variant="outline" onClick={() => setCreateOpen(false)}>
               Cancelar
             </Button>
-            <Button variant="subtle" onClick={() => handleCreateQuote('Borrador')}>
+            <Button variant="subtle" disabled={busyQuoteId === 'create'} onClick={() => void handleCreateQuote('Borrador')}>
               Guardar Borrador
             </Button>
-            <Button variant="primary" onClick={() => handleCreateQuote('Enviada')}>
+            <Button variant="primary" disabled={busyQuoteId === 'create'} onClick={() => void handleCreateQuote('Enviada')}>
               Emitir Cotización
             </Button>
           </div>

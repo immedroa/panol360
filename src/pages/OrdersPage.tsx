@@ -50,7 +50,11 @@ export function OrdersPage() {
     errorMessage,
     retryLoad,
     selectedOrderId,
-    advanceOrderStatus,
+    confirmOrder,
+    prepareOrder,
+    dispatchOrder,
+    deliverOrder,
+    cancelOrder,
     navigate,
   } = useAppData();
 
@@ -58,10 +62,13 @@ export function OrdersPage() {
   const [statusFilter, setStatusFilter] = useState<string>('Todos');
   const [activeOrderId, setActiveOrderId] = useState<string | null>(selectedOrderId);
   const [transitionNote, setTransitionNote] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     if (selectedOrderId) {
       setActiveOrderId(selectedOrderId);
+      setActionError(null);
     }
   }, [selectedOrderId]);
 
@@ -105,12 +112,39 @@ export function OrdersPage() {
     const punctuality = isOrderDeliveredOnTime(activeOrder);
     const nextAction = NEXT_STATUS_MAP[activeOrder.status];
     const currentStepIdx = ORDER_FLOW_STEPS.indexOf(activeOrder.status);
+    const orderMovements = dataset.inventoryMovements.filter((m) => m.orderId === activeOrder.id);
+
+    const runOrderAction = async (target: OrderStatus) => {
+      setActionBusy(true);
+      setActionError(null);
+      try {
+        if (target === 'Confirmado') await confirmOrder(activeOrder.id, transitionNote);
+        else if (target === 'Preparación') await prepareOrder(activeOrder.id, transitionNote);
+        else if (target === 'Despachado') await dispatchOrder(activeOrder.id, transitionNote);
+        else if (target === 'Entregado') await deliverOrder(activeOrder.id, undefined, transitionNote);
+        else if (target === 'Cancelado') {
+          await cancelOrder(activeOrder.id, transitionNote || 'Cancelado desde el panel operativo.');
+        }
+        setTransitionNote('');
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'No se pudo actualizar el pedido.');
+      } finally {
+        setActionBusy(false);
+      }
+    };
 
     return (
       <div className="space-y-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <Button variant="outline" size="sm" onClick={() => setActiveOrderId(null)}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setActiveOrderId(null);
+                setActionError(null);
+              }}
+            >
               <ArrowLeft className="h-3.5 w-3.5" />
               Volver a pedidos
             </Button>
@@ -131,33 +165,36 @@ export function OrdersPage() {
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => {
-                  advanceOrderStatus(activeOrder.id, nextAction.status, transitionNote);
-                  setTransitionNote('');
-                }}
+                disabled={actionBusy}
+                onClick={() => void runOrderAction(nextAction.status)}
               >
                 <PackageCheck className="h-3.5 w-3.5" />
-                {nextAction.label}
+                {actionBusy ? 'Procesando...' : nextAction.label}
               </Button>
             )}
-            {activeOrder.status !== 'Entregado' && activeOrder.status !== 'Cancelado' && (
+            {(activeOrder.status === 'Pendiente' ||
+              activeOrder.status === 'Confirmado' ||
+              activeOrder.status === 'Preparación') && (
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  advanceOrderStatus(
-                    activeOrder.id,
-                    'Cancelado',
-                    transitionNote || 'Cancelado desde el panel operativo.'
-                  );
-                  setTransitionNote('');
-                }}
+                disabled={actionBusy}
+                onClick={() => void runOrderAction('Cancelado')}
               >
                 Cancelar pedido
               </Button>
             )}
           </div>
         </div>
+
+        {actionError && (
+          <div
+            role="alert"
+            className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-[#DC2626]"
+          >
+            {actionError}
+          </div>
+        )}
 
         {/* Horizontal Progress Bar */}
         {activeOrder.status !== 'Cancelado' && (
@@ -337,6 +374,21 @@ export function OrdersPage() {
                   </li>
                 ))}
               </ol>
+
+              {orderMovements.length > 0 && (
+                <div className="border-t border-slate-100 pt-3">
+                  <h3 className="mb-2 text-xs font-semibold text-[#0F172A]">
+                    Movimientos de inventario vinculados ({orderMovements.length})
+                  </h3>
+                  <ul className="space-y-1.5 text-[11px] text-[#64748B]">
+                    {orderMovements.map((m) => (
+                      <li key={m.id} className="rounded border border-slate-100 bg-slate-50/70 px-2.5 py-1.5 font-mono">
+                        {m.movementType} · {m.quantity} und. · Físico {m.physicalBefore}→{m.physicalAfter} · Res. {m.reservedBefore}→{m.reservedAfter}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {client && (
                 <div className="border-t border-slate-100 pt-3">

@@ -51,6 +51,8 @@ export function CrmPage() {
   const [source, setSource] = useState<CrmOpportunity['source']>('Ejecutivo Comercial');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [formBusy, setFormBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const clientMap = useMemo(
     () => new Map(dataset.clients.map((c) => [c.id, c])),
@@ -80,7 +82,7 @@ export function CrmPage() {
     return { activeCount: active.length, activeValue, weightedValue, winRate };
   }, [dataset.opportunities]);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const val = Number(estimatedValuePEN);
     if (!title.trim() || !clientId) {
@@ -91,21 +93,37 @@ export function CrmPage() {
       setFormError('Ingresa un valor estimado en PEN mayor a 0.');
       return;
     }
-    addOpportunity({
-      title: title.trim(),
-      clientId,
-      stage,
-      estimatedValuePEN: val,
-      probability: stage === 'Ganado' ? 100 : stage === 'Perdido' ? 0 : 40,
-      ownerName: 'Ejecutivo B2B Lima',
-      expectedCloseDate,
-      source,
-      notes: notes.trim() || 'Seguimiento comercial registrado en el pipeline.',
-    });
-    setTitle('');
-    setNotes('');
+    setFormBusy(true);
     setFormError(null);
-    setCreateOpen(false);
+    try {
+      await addOpportunity({
+        title: title.trim(),
+        clientId,
+        stage,
+        estimatedValuePEN: val,
+        probability: stage === 'Ganado' ? 100 : stage === 'Perdido' ? 0 : 40,
+        ownerName: 'Ejecutivo B2B Lima',
+        expectedCloseDate,
+        source,
+        notes: notes.trim() || 'Seguimiento comercial registrado en el pipeline.',
+      });
+      setTitle('');
+      setNotes('');
+      setCreateOpen(false);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'No se pudo crear la oportunidad.');
+    } finally {
+      setFormBusy(false);
+    }
+  };
+
+  const handleMoveStage = async (opportunityId: string, nextStage: CrmStage) => {
+    setActionError(null);
+    try {
+      await moveOpportunityStage(opportunityId, nextStage);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'No se pudo mover la etapa CRM.');
+    }
   };
 
   if (errorMessage) {
@@ -144,6 +162,12 @@ export function CrmPage() {
           </Button>
         </div>
       </div>
+
+      {actionError && (
+        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-[#DC2626]">
+          {actionError}
+        </div>
+      )}
 
       {/* Pipeline KPIs */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -242,7 +266,7 @@ export function CrmPage() {
                             <Select
                               id={`stage-${op.id}`}
                               value={op.stage}
-                              onChange={(e) => moveOpportunityStage(op.id, e.target.value as CrmStage)}
+                              onChange={(e) => void handleMoveStage(op.id, e.target.value as CrmStage)}
                               className="h-7 px-2 text-[11px]"
                             >
                               {CRM_STAGES.map((st) => (
@@ -369,8 +393,8 @@ export function CrmPage() {
             <Button variant="outline" onClick={() => setCreateOpen(false)}>
               Cancelar
             </Button>
-            <Button type="submit" variant="primary">
-              Crear oportunidad
+            <Button type="submit" variant="primary" disabled={formBusy}>
+              {formBusy ? 'Guardando...' : 'Crear oportunidad'}
             </Button>
           </div>
         </form>

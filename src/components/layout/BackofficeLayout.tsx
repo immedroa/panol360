@@ -9,6 +9,7 @@ import {
   FileText,
   Kanban,
   LayoutDashboard,
+  LogOut,
   Menu,
   Package,
   Search,
@@ -55,6 +56,8 @@ const ROUTE_TITLES: Record<AppRoute, string> = {
 
 export function BackofficeLayout({ children }: { children: React.ReactNode }) {
   const {
+    user,
+    logout,
     activeRoute,
     navigate,
     dataset,
@@ -341,7 +344,7 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
                     <span className="text-xs font-semibold text-[#0F172A]">Notificaciones</span>
                     <button
                       type="button"
-                      onClick={() => markAllNotificationsRead()}
+                      onClick={() => void markAllNotificationsRead()}
                       className="text-xs font-medium text-[#C2410C] hover:underline"
                     >
                       Marcar leídas
@@ -388,19 +391,19 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
                 <UserCircle2 className="h-5 w-5 text-[#14283F]" />
                 <span className="hidden sm:block leading-tight">
                   <span className="block text-xs font-medium text-[#0F172A] whitespace-nowrap">
-                    Dirección Operativa
+                    {user?.fullName ?? 'Dirección Operativa'}
                   </span>
                   <span className="block text-[11px] text-[#64748B] whitespace-nowrap">
-                    Rol Demo · Backoffice
+                    Rol: {user?.role ?? 'admin'} · Backoffice
                   </span>
                 </span>
               </button>
 
               {profileOpen && (
-                <div className="absolute right-0 mt-2 w-60 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                <div className="absolute right-0 mt-2 w-64 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
                   <div className="border-b border-slate-100 px-2.5 py-2">
-                    <p className="text-xs font-semibold text-[#0F172A]">Usuario Académico Demo</p>
-                    <p className="text-[11px] text-[#64748B]">El Pañol Herramientas S.A.C.</p>
+                    <p className="text-xs font-semibold text-[#0F172A]">{user?.fullName}</p>
+                    <p className="text-[11px] text-[#64748B]">{user?.email}</p>
                   </div>
                   <div className="mt-1 space-y-1">
                     <button
@@ -424,6 +427,17 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
                     >
                       <span>Configuración y Supabase</span>
                       <Settings className="h-3.5 w-3.5 text-slate-400" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        void logout();
+                      }}
+                      className="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-xs font-medium text-[#DC2626] hover:bg-red-50"
+                    >
+                      <span>Cerrar sesión</span>
+                      <LogOut className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
@@ -453,7 +467,10 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 flex items-center gap-3 rounded-lg border border-slate-200 bg-[#14283F] px-4 py-3 text-xs font-medium text-white shadow-lg"
+          className={cn(
+            'fixed bottom-5 right-5 z-50 flex items-center gap-3 rounded-lg border px-4 py-3 text-xs font-medium text-white shadow-lg',
+            toast.tone === 'error' ? 'border-red-400 bg-[#DC2626]' : 'border-slate-200 bg-[#14283F]'
+          )}
         >
           <span>{toast.message}</span>
           <Button

@@ -1,53 +1,84 @@
-import type { AppDataset } from '../types/domain';
-import { createInitialSeedDataset } from './mockSeedData';
+import type {
+  AppDataset,
+  AuthUser,
+  ClientCompany,
+  CrmOpportunity,
+  CrmStage,
+  ImportShipment,
+  OrderStatus,
+  Product,
+  QuoteItem,
+  QuoteStatus,
+  WarehouseName,
+} from '../types/domain';
 
-const STORAGE_KEY = 'el_panol_360_demo_dataset_v2';
-
-export interface DataRepository {
+export interface AppRepository {
   readonly providerName: string;
+  readonly isSupabaseMode: boolean;
+
+  getCurrentUser(): Promise<AuthUser | null>;
+  login(email: string, password: string): Promise<AuthUser>;
+  logout(): Promise<void>;
+
   loadDataset(): Promise<AppDataset>;
-  saveDataset(dataset: AppDataset): Promise<void>;
-  resetDataset(): Promise<AppDataset>;
+
+  createProduct(input: {
+    sku: string;
+    name: string;
+    brand: string;
+    category: Product['category'];
+    unitPricePEN: number;
+    minStock: number;
+    warehouse: WarehouseName;
+    technicalSummary?: string;
+    initialPhysicalStock?: number;
+  }): Promise<{ id: string; sku: string }>;
+
+  adjustInventory(input: {
+    productId: string;
+    delta: number;
+    reason: string;
+    idempotencyKey: string;
+  }): Promise<{ productId: string; physicalStock: number; reservedStock: number; availableStock: number }>;
+
+  createClient(input: Omit<ClientCompany, 'id' | 'createdAt'>): Promise<{ id: string }>;
+
+  createOpportunity(
+    input: Omit<CrmOpportunity, 'id' | 'code' | 'updatedAt'>
+  ): Promise<{ id: string; code: string }>;
+
+  moveOpportunityStage(opportunityId: string, nextStage: CrmStage): Promise<void>;
+
+  createQuote(input: {
+    clientId: string;
+    validUntil: string;
+    items: QuoteItem[];
+    globalDiscountPercent: number;
+    notes: string;
+    status: QuoteStatus;
+  }): Promise<{ id: string; code: string }>;
+
+  updateQuoteStatus(quoteId: string, status: QuoteStatus): Promise<void>;
+
+  convertQuoteToOrder(quoteId: string): Promise<{ orderId: string; orderCode: string; idempotent: boolean }>;
+
+  submitB2BQuoteRequest(input: {
+    clientId?: string;
+    items: { productId: string; quantity: number }[];
+    notes: string;
+  }): Promise<{ quoteId: string; quoteCode: string; opportunityId: string; opportunityCode: string }>;
+
+  confirmOrder(orderId: string, note?: string): Promise<{ orderId: string; status: OrderStatus }>;
+  prepareOrder(orderId: string, note?: string): Promise<{ orderId: string; status: OrderStatus }>;
+  dispatchOrder(orderId: string, note?: string): Promise<{ orderId: string; status: OrderStatus }>;
+  deliverOrder(
+    orderId: string,
+    actualDeliveryDate?: string,
+    note?: string
+  ): Promise<{ orderId: string; status: OrderStatus }>;
+  cancelOrder(orderId: string, note?: string): Promise<{ orderId: string; status: OrderStatus }>;
+
+  createShipment(input: Omit<ImportShipment, 'id' | 'code'>): Promise<{ id: string; code: string }>;
+  markAllNotificationsRead(): Promise<void>;
+  resetDemoData(): Promise<void>;
 }
-
-/**
- * Repositorio centralizado de demostración con persistencia local ligera.
- * Diseñado bajo contrato DataRepository para sustituirse progresivamente
- * por un adaptador SupabaseRepository (PostgreSQL + Auth + RLS) sin modificar la interfaz.
- */
-class LocalDemoRepository implements DataRepository {
-  readonly providerName = 'Repositorio Local de Demostración (Listo para Supabase)';
-
-  async loadDataset(): Promise<AppDataset> {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as AppDataset;
-        if (parsed && Array.isArray(parsed.products) && Array.isArray(parsed.orders)) {
-          return parsed;
-        }
-      }
-    } catch {
-      // Fallback silencioso a seed determinista si storage no está disponible
-    }
-    const seed = createInitialSeedDataset();
-    await this.saveDataset(seed);
-    return seed;
-  }
-
-  async saveDataset(dataset: AppDataset): Promise<void> {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(dataset));
-    } catch {
-      // Ignorar cuota de storage en modo privado
-    }
-  }
-
-  async resetDataset(): Promise<AppDataset> {
-    const seed = createInitialSeedDataset();
-    await this.saveDataset(seed);
-    return seed;
-  }
-}
-
-export const appRepository: DataRepository = new LocalDemoRepository();
