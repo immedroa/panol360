@@ -88,3 +88,4 @@ Para desplegar sobre un proyecto Supabase propio e independiente:
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Arquitectura, modelo relacional, máquina de estados, idempotencia y seguridad RLS/RBAC.
 - [docs/ANALYTICS.md](docs/ANALYTICS.md) — Diccionario completo de KPIs, fórmulas persistidas, fuentes, filtros de periodo y metas.
 - [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md) — Guion paso a paso para sustentación académica, checklist de capacidades y resultados de pruebas.
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Guía de despliegue en línea (Docker / Render Full-Stack y Vercel + Supabase Cloud).

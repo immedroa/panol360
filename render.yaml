@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: el-panol-360
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: el-panol-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PORT
+        value: "3000"
+      - key: SERVE_STATIC
+        value: "true"
+      - key: SQLITE_DB_PATH
+        value: /var/data/el-panol-360.db
+      - key: SESSION_SECRET
+        generateValue: true
+      # Para demo académica pública con cuentas de prueba habilitadas, mantén staging / true.
+      # Para entorno productivo real sin usuarios demo, cambia ambos a production / false.
+      - key: APP_ENV
+        value: staging
+      - key: VITE_APP_ENV
+        value: staging
+      - key: ENABLE_DEMO_SEED
+        value: "true"

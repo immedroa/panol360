@@ -35,6 +35,7 @@ import type { UserRole } from './types';
 
 export function createApp(db: DatabaseSync) {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
   const requireAuth = createAuthMiddleware(db);
