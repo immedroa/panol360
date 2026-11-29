@@ -7,6 +7,7 @@ import {
   getAvailableStock,
   getInventoryStatus,
   isOrderDeliveredOnTime,
+  isValidOrderTransition,
   validateRucPeru,
 } from './calculations';
 
@@ -208,4 +209,16 @@ test('order punctuality and Peruvian RUC validation behave as expected', () => {
   );
   assert.equal(validateRucPeru('20548921034'), true);
   assert.equal(validateRucPeru('12345'), false);
+});
+
+test('order state machine permits valid transitions and blocks invalid jumps', () => {
+  assert.equal(isValidOrderTransition('Pendiente', 'Confirmado'), true);
+  assert.equal(isValidOrderTransition('Pendiente', 'Cancelado'), true);
+  assert.equal(isValidOrderTransition('Pendiente', 'Despachado'), false);
+  assert.equal(isValidOrderTransition('Confirmado', 'Preparación'), true);
+  assert.equal(isValidOrderTransition('Preparación', 'Despachado'), true);
+  assert.equal(isValidOrderTransition('Despachado', 'Entregado'), true);
+  assert.equal(isValidOrderTransition('Despachado', 'Cancelado'), false);
+  assert.equal(isValidOrderTransition('Entregado', 'Cancelado'), false);
+  assert.equal(isValidOrderTransition('Cancelado', 'Pendiente'), false);
 });
