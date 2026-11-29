@@ -7,6 +7,7 @@ import { Dialog } from '../components/ui/dialog';
 import { FieldLabel, Input, Select, Textarea } from '../components/ui/input';
 import { ErrorState, LoadingState } from '../components/ui/states';
 import { useAppData } from '../context/AppDataContext';
+import { canManageCrm } from '../domain/permissions';
 import { formatDatePE, formatPEN } from '../lib/utils';
 import type { CrmOpportunity, CrmStage } from '../types/domain';
 
@@ -30,6 +31,7 @@ const STAGE_TONES: Record<CrmStage, StatusTone> = {
 
 export function CrmPage() {
   const {
+    user,
     dataset,
     isLoading,
     errorMessage,
@@ -38,6 +40,7 @@ export function CrmPage() {
     addOpportunity,
     navigate,
   } = useAppData();
+  const allowCrmWrite = canManageCrm(user?.role);
 
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -156,10 +159,14 @@ export function CrmPage() {
               className="h-8 pl-8 text-xs"
             />
           </div>
-          <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            Nueva oportunidad
-          </Button>
+          {allowCrmWrite ? (
+            <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              Nueva oportunidad
+            </Button>
+          ) : (
+            <StatusTag tone="neutral">Solo lectura · Comercial / Admin</StatusTag>
+          )}
         </div>
       </div>
 
@@ -266,6 +273,12 @@ export function CrmPage() {
                             <Select
                               id={`stage-${op.id}`}
                               value={op.stage}
+                              disabled={!allowCrmWrite}
+                              title={
+                                allowCrmWrite
+                                  ? 'Cambiar etapa comercial'
+                                  : 'Solo Administración o Comercial pueden mover etapas CRM'
+                              }
                               onChange={(e) => void handleMoveStage(op.id, e.target.value as CrmStage)}
                               className="h-7 px-2 text-[11px]"
                             >

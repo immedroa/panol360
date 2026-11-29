@@ -8,6 +8,7 @@ import { FieldLabel, Input, Select, Textarea } from '../components/ui/input';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/states';
 import { useAppData } from '../context/AppDataContext';
 import { calculateQuoteTotals, IGV_RATE_PERU } from '../domain/calculations';
+import { canManageQuotes } from '../domain/permissions';
 import { formatDatePE, formatPEN } from '../lib/utils';
 import type { Quote, QuoteItem, QuoteStatus } from '../types/domain';
 
@@ -23,6 +24,7 @@ const QUOTE_TONES: Record<QuoteStatus, StatusTone> = {
 
 export function QuotesPage() {
   const {
+    user,
     dataset,
     isLoading,
     errorMessage,
@@ -32,6 +34,7 @@ export function QuotesPage() {
     convertQuoteToOrder,
     navigate,
   } = useAppData();
+  const allowQuoteWrite = canManageQuotes(user?.role);
 
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('Todas');
@@ -191,10 +194,14 @@ export function QuotesPage() {
             Propuestas comerciales B2B con cálculo automático de descuentos, IGV (18%) y conversión a pedido
           </p>
         </div>
-        <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus className="h-3.5 w-3.5" />
-          Nueva cotización
-        </Button>
+        {allowQuoteWrite ? (
+          <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            Nueva cotización
+          </Button>
+        ) : (
+          <StatusTag tone="neutral">Solo lectura · Comercial / Admin</StatusTag>
+        )}
       </div>
 
       {actionError && (
@@ -299,7 +306,7 @@ export function QuotesPage() {
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          {quote.status === 'Aceptada' && !quote.convertedOrderId && (
+                          {allowQuoteWrite && quote.status === 'Aceptada' && !quote.convertedOrderId && (
                             <Button
                               variant="primary"
                               size="sm"
@@ -362,46 +369,55 @@ export function QuotesPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {detailQuote.status === 'Borrador' && (
-                    <Button
-                      variant="navy"
-                      size="sm"
-                      disabled={busyQuoteId === detailQuote.id}
-                      onClick={() => void handleStatusChange(detailQuote.id, 'Enviada')}
-                    >
-                      Marcar Enviada
-                    </Button>
-                  )}
-                  {(detailQuote.status === 'Borrador' || detailQuote.status === 'Enviada') && (
+                  {allowQuoteWrite ? (
                     <>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={busyQuoteId === detailQuote.id}
-                        onClick={() => void handleStatusChange(detailQuote.id, 'Aceptada')}
-                      >
-                        Marcar Aceptada
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={busyQuoteId === detailQuote.id}
-                        onClick={() => void handleStatusChange(detailQuote.id, 'Rechazada')}
-                      >
-                        Rechazar
-                      </Button>
+                      {detailQuote.status === 'Borrador' && (
+                        <Button
+                          variant="navy"
+                          size="sm"
+                          disabled={busyQuoteId === detailQuote.id}
+                          onClick={() => void handleStatusChange(detailQuote.id, 'Enviada')}
+                        >
+                          Marcar Enviada
+                        </Button>
+                      )}
+                      {(detailQuote.status === 'Borrador' || detailQuote.status === 'Enviada') && (
+                        <>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={busyQuoteId === detailQuote.id}
+                            onClick={() => void handleStatusChange(detailQuote.id, 'Aceptada')}
+                          >
+                            Marcar Aceptada
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busyQuoteId === detailQuote.id}
+                            onClick={() => void handleStatusChange(detailQuote.id, 'Rechazada')}
+                          >
+                            Rechazar
+                          </Button>
+                        </>
+                      )}
+                      {detailQuote.status === 'Aceptada' && !detailQuote.convertedOrderId && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={busyQuoteId === detailQuote.id}
+                          onClick={() => void handleConvert(detailQuote.id)}
+                        >
+                          <ArrowRightCircle className="h-3.5 w-3.5" />
+                          Convertir en pedido
+                        </Button>
+                      )}
                     </>
-                  )}
-                  {detailQuote.status === 'Aceptada' && !detailQuote.convertedOrderId && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={busyQuoteId === detailQuote.id}
-                      onClick={() => void handleConvert(detailQuote.id)}
-                    >
-                      <ArrowRightCircle className="h-3.5 w-3.5" />
-                      Convertir en pedido
-                    </Button>
+                  ) : (
+                    detailQuote.status !== 'Rechazada' &&
+                    !detailQuote.convertedOrderId && (
+                      <StatusTag tone="neutral">Acciones comerciales: Comercial / Admin</StatusTag>
+                    )
                   )}
                   {detailQuote.convertedOrderId && (
                     <Button

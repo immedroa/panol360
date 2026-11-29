@@ -7,6 +7,7 @@ import { Input } from '../components/ui/input';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/states';
 import { useAppData } from '../context/AppDataContext';
 import { isOrderDeliveredOnTime } from '../domain/calculations';
+import { canAdvanceOrderTo, canConfirmOrCancelOrder } from '../domain/permissions';
 import { formatDatePE, formatDateTimePE, formatPEN } from '../lib/utils';
 import type { Order, OrderStatus } from '../types/domain';
 
@@ -45,6 +46,7 @@ const NEXT_STATUS_MAP: Partial<Record<OrderStatus, { status: OrderStatus; label:
 
 export function OrdersPage() {
   const {
+    user,
     dataset,
     isLoading,
     errorMessage,
@@ -111,6 +113,8 @@ export function OrdersPage() {
     const client = clientMap.get(activeOrder.clientId);
     const punctuality = isOrderDeliveredOnTime(activeOrder);
     const nextAction = NEXT_STATUS_MAP[activeOrder.status];
+    const canTriggerNext = nextAction ? canAdvanceOrderTo(user?.role, nextAction.status) : false;
+    const canCancelOrder = canConfirmOrCancelOrder(user?.role);
     const currentStepIdx = ORDER_FLOW_STEPS.indexOf(activeOrder.status);
     const orderMovements = dataset.inventoryMovements.filter((m) => m.orderId === activeOrder.id);
 
@@ -161,7 +165,7 @@ export function OrdersPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {nextAction && (
+            {nextAction && canTriggerNext && (
               <Button
                 variant="primary"
                 size="sm"
@@ -172,9 +176,15 @@ export function OrdersPage() {
                 {actionBusy ? 'Procesando...' : nextAction.label}
               </Button>
             )}
-            {(activeOrder.status === 'Pendiente' ||
-              activeOrder.status === 'Confirmado' ||
-              activeOrder.status === 'Preparación') && (
+            {nextAction && !canTriggerNext && (
+              <StatusTag tone="neutral">
+                Siguiente paso ({nextAction.label}): Logística / Admin
+              </StatusTag>
+            )}
+            {canCancelOrder &&
+              (activeOrder.status === 'Pendiente' ||
+                activeOrder.status === 'Confirmado' ||
+                activeOrder.status === 'Preparación') && (
               <Button
                 variant="outline"
                 size="sm"

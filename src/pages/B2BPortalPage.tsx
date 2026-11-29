@@ -25,6 +25,7 @@ import {
   getInventoryStatus,
   IGV_RATE_PERU,
 } from '../domain/calculations';
+import { canSubmitB2BRfq } from '../domain/permissions';
 import { formatDatePE, formatDateTimePE, formatPEN } from '../lib/utils';
 import { HERO_WAREHOUSE_IMAGE } from '../lib/assets';
 import type { OrderStatus, Product, ProductCategory, QuoteItem } from '../types/domain';
@@ -66,6 +67,7 @@ export function B2BPortalPage() {
   } = useAppData();
 
   const isClientOnly = user?.role === 'cliente_b2b';
+  const allowSubmitRfq = canSubmitB2BRfq(user?.role);
   const [activeTab, setActiveTab] = useState<PortalTab>('catalogo');
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('Todas');
@@ -731,9 +733,21 @@ export function B2BPortalPage() {
               </p>
             </div>
 
-            <Button type="submit" variant="primary" className="w-full" disabled={rfqBusy}>
-              {rfqBusy ? 'Enviando solicitud...' : 'Enviar solicitud de cotización'}
-            </Button>
+            <div className="space-y-1.5">
+              <Button
+                type="submit"
+                variant="primary"
+                className="w-full"
+                disabled={!allowSubmitRfq || rfqBusy}
+              >
+                {rfqBusy ? 'Enviando solicitud...' : 'Enviar solicitud de cotización'}
+              </Button>
+              {!allowSubmitRfq && (
+                <p className="text-center text-[11px] text-[#64748B]">
+                  Tu rol actual no emite solicitudes RFQ; inicia con Comercial, Admin o Cliente B2B.
+                </p>
+              )}
+            </div>
           </form>
         )}
       </Dialog>

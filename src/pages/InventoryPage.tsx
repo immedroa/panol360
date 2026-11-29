@@ -9,6 +9,7 @@ import { ProductImage } from '../components/ui/product-image';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/states';
 import { useAppData } from '../context/AppDataContext';
 import { getAvailableStock, getInventoryStatus } from '../domain/calculations';
+import { canManageInventory } from '../domain/permissions';
 import { formatDateTimePE, formatPEN } from '../lib/utils';
 import type { InventoryStatus, Product, ProductCategory, WarehouseName } from '../types/domain';
 
@@ -222,6 +223,8 @@ export function InventoryPage() {
     setPage(1);
   };
 
+  const allowInventoryWrite = canManageInventory(user?.role);
+
   if (errorMessage) {
     return <ErrorState message={errorMessage} onRetry={() => void retryLoad()} />;
   }
@@ -242,10 +245,14 @@ export function InventoryPage() {
             Control de stock físico, reservado, disponible y niveles mínimos por almacén
           </p>
         </div>
-        <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus className="h-3.5 w-3.5" />
-          Nuevo producto
-        </Button>
+        {allowInventoryWrite ? (
+          <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            Nuevo producto
+          </Button>
+        ) : (
+          <StatusTag tone="neutral">Solo lectura · Logística / Admin</StatusTag>
+        )}
       </div>
 
       {/* Compact Summary Strip */}
@@ -703,7 +710,7 @@ export function InventoryPage() {
               </dl>
             </div>
 
-            {(user?.role === 'admin' || user?.role === 'logistica') ? (
+            {allowInventoryWrite ? (
               <form
                 onSubmit={handleAdjustStock}
                 className="space-y-3 rounded-md border border-slate-200 bg-slate-50/70 p-4 text-xs"

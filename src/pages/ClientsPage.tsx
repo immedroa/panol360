@@ -8,6 +8,7 @@ import { FieldLabel, Input, Select } from '../components/ui/input';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/states';
 import { useAppData } from '../context/AppDataContext';
 import { calculateQuoteTotals, validateRucPeru } from '../domain/calculations';
+import { canManageClients } from '../domain/permissions';
 import { formatDatePE, formatPEN } from '../lib/utils';
 import type { ClientCompany, ClientSector } from '../types/domain';
 
@@ -20,7 +21,8 @@ const CLIENT_STATUS_TONES: Record<ClientCompany['status'], StatusTone> = {
 };
 
 export function ClientsPage() {
-  const { dataset, isLoading, errorMessage, retryLoad, addClient, selectedClientId, navigate } = useAppData();
+  const { user, dataset, isLoading, errorMessage, retryLoad, addClient, selectedClientId, navigate } = useAppData();
+  const allowClientWrite = canManageClients(user?.role);
 
   const [query, setQuery] = useState('');
   const [sectorFilter, setSectorFilter] = useState<string>('Todos');
@@ -149,10 +151,14 @@ export function ClientsPage() {
             Cuentas empresariales industriales, condiciones de crédito e historial comercial integrado
           </p>
         </div>
-        <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus className="h-3.5 w-3.5" />
-          Nuevo cliente
-        </Button>
+        {allowClientWrite ? (
+          <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus className="h-3.5 w-3.5" />
+            Nuevo cliente
+          </Button>
+        ) : (
+          <StatusTag tone="neutral">Solo lectura · Comercial / Admin</StatusTag>
+        )}
       </div>
 
       {/* Filters */}

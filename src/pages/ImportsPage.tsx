@@ -7,6 +7,7 @@ import { FieldLabel, Input, Select } from '../components/ui/input';
 import { ErrorState, LoadingState } from '../components/ui/states';
 import { useAppData } from '../context/AppDataContext';
 import { calculateImportLandedCost, DEFAULT_KPI_TARGETS } from '../domain/calculations';
+import { canManageImports } from '../domain/permissions';
 import { cn, formatDatePE, formatPEN, formatPercent, formatUSD } from '../lib/utils';
 import type { ImportShipment, ShipmentStatus } from '../types/domain';
 
@@ -18,7 +19,8 @@ const SHIPMENT_TONES: Record<ShipmentStatus, StatusTone> = {
 };
 
 export function ImportsPage() {
-  const { dataset, isLoading, errorMessage, retryLoad, addShipment } = useAppData();
+  const { user, dataset, isLoading, errorMessage, retryLoad, addShipment } = useAppData();
+  const allowImportWrite = canManageImports(user?.role);
 
   // Interactive Landed Cost Calculator & New Shipment Form
   const [supplierName, setSupplierName] = useState('Bavaria Industrial Tools GmbH');
@@ -384,10 +386,22 @@ export function ImportsPage() {
                 </dl>
               </div>
 
-              <Button type="submit" variant="primary" className="mt-4 w-full" disabled={formBusy}>
-                <Plus className="h-3.5 w-3.5" />
-                {formBusy ? 'Registrando...' : 'Registrar embarque'}
-              </Button>
+              <div className="mt-4 space-y-1.5">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="w-full"
+                  disabled={!allowImportWrite || formBusy}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {formBusy ? 'Registrando...' : 'Registrar embarque'}
+                </Button>
+                {!allowImportWrite && (
+                  <p className="text-center text-[11px] text-[#64748B]">
+                    Solo Administración o Logística pueden registrar embarques.
+                  </p>
+                )}
+              </div>
             </div>
           </form>
         </CardContent>

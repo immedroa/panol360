@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "clean": "node -e \"const fs=require('fs'); ['dist','server.js'].forEach(p=>fs.rmSync(p,{recursive:true,force:true}))\"",
     "lint": "tsc --noEmit",
-    "test:unit": "tsx --test src/domain/calculations.test.ts src/domain/analytics.test.ts server/engine.test.ts",
+    "test:unit": "tsx --test src/domain/calculations.test.ts src/domain/analytics.test.ts src/domain/permissions.test.ts server/engine.test.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
