@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -15,9 +15,10 @@ import { AlertCircle, ArrowRight, CheckCircle2, FileText, TrendingUp } from 'luc
 import { StatusTag, type StatusTone } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
-import { ErrorState, LoadingState } from '../components/ui/states';
+import { EmptyState, ErrorState, LoadingState } from '../components/ui/states';
 import { useAppData } from '../context/AppDataContext';
-import { computeExecutiveKpis, DEFAULT_KPI_TARGETS } from '../domain/calculations';
+import { computePersistedAnalytics, type AnalyticsPeriodPreset } from '../domain/analytics';
+import { DEFAULT_KPI_TARGETS } from '../domain/calculations';
 import { cn, formatDatePE, formatPEN, formatPercent } from '../lib/utils';
 import type { OrderStatus } from '../types/domain';
 
@@ -48,19 +49,30 @@ const ORDER_STATUS_TONES: Record<OrderStatus, StatusTone> = {
   Cancelado: 'error',
 };
 
+const PERIOD_OPTIONS: { value: AnalyticsPeriodPreset; label: string }[] = [
+  { value: 'this_month', label: 'Este mes' },
+  { value: '3m', label: '3 meses' },
+  { value: '6m', label: '6 meses' },
+  { value: 'all', label: 'Todo' },
+];
+
 export function DashboardPage() {
   const { dataset, isLoading, errorMessage, retryLoad, navigate, operationalAlerts } = useAppData();
+  const [periodPreset, setPeriodPreset] = useState<AnalyticsPeriodPreset>('this_month');
 
   const kpis = useMemo(
+    () => computePersistedAnalytics(dataset, { preset: periodPreset }, DEFAULT_KPI_TARGETS),
+    [dataset, periodPreset]
+  );
+
+  const series6m = useMemo(
     () =>
-      computeExecutiveKpis({
-        monthlyMetrics: dataset.monthlyMetrics,
-        orders: dataset.orders,
-        products: dataset.products,
-        shipments: dataset.shipments,
-        targets: DEFAULT_KPI_TARGETS,
-      }),
-    [dataset.monthlyMetrics, dataset.orders, dataset.products, dataset.shipments]
+      computePersistedAnalytics(
+        dataset,
+        { preset: periodPreset === 'this_month' ? '6m' : periodPreset },
+        DEFAULT_KPI_TARGETS
+      ).monthlySeries,
+    [dataset, periodPreset]
   );
 
   const ordersByStatus = useMemo(
@@ -96,47 +108,94 @@ export function DashboardPage() {
 
   const targetBenchmarks = [
     {
-      label: 'Crecimiento de ventas mensual',
-      actualLabel: `${kpis.salesGrowthPercent >= 0 ? '+' : ''}${formatPercent(kpis.salesGrowthPercent)}`,
+      label: 'Crecimiento de ventas del periodo',
+      actualLabel:
+        kpis.salesGrowthPercent === null
+          ? 'Sin datos'
+          : `${kpis.salesGrowthPercent >= 0 ? '+' : ''}${formatPercent(kpis.salesGrowthPercent)}`,
       targetLabel: `Meta ≥ ${DEFAULT_KPI_TARGETS.salesGrowthPercent}%`,
-      progress: Math.min(100, Math.max(0, (kpis.salesGrowthPercent / DEFAULT_KPI_TARGETS.salesGrowthPercent) * 100)),
+      progress:
+        kpis.salesGrowthPercent === null
+          ? 0
+          : Math.min(100, Math.max(0, (kpis.salesGrowthPercent / DEFAULT_KPI_TARGETS.salesGrowthPercent) * 100)),
       ok: kpis.meetsGrowthTarget,
-      statusText: kpis.meetsGrowthTarget ? 'Cumple meta' : 'Por debajo de meta',
+      statusText:
+        kpis.meetsGrowthTarget === null
+          ? 'Sin base previa'
+          : kpis.meetsGrowthTarget
+            ? 'Cumple meta'
+            : 'Por debajo de meta',
     },
     {
       label: 'Entregas puntuales (OTIF)',
-      actualLabel: formatPercent(kpis.onTimeDeliveryPercent),
+      actualLabel:
+        kpis.onTimeDeliveryPercent === null ? 'Sin entregas' : formatPercent(kpis.onTimeDeliveryPercent),
       targetLabel: `Meta ≥ ${DEFAULT_KPI_TARGETS.onTimeDeliveryPercent}%`,
-      progress: Math.min(100, Math.max(0, kpis.onTimeDeliveryPercent)),
+      progress: kpis.onTimeDeliveryPercent === null ? 0 : Math.min(100, Math.max(0, kpis.onTimeDeliveryPercent)),
       ok: kpis.meetsOnTimeTarget,
-      statusText: kpis.meetsOnTimeTarget ? 'Cumple meta' : 'En seguimiento',
+      statusText:
+        kpis.meetsOnTimeTarget === null
+          ? 'Sin entregas cerradas'
+          : kpis.meetsOnTimeTarget
+            ? 'Cumple meta'
+            : 'En seguimiento',
     },
     {
       label: 'Sobrecosto promedio de importación',
-      actualLabel: formatPercent(kpis.averageImportSurchargePercent),
+      actualLabel:
+        kpis.averageImportSurchargePercent === null
+          ? 'Sin embarques'
+          : formatPercent(kpis.averageImportSurchargePercent),
       targetLabel: `Meta ≤ ${DEFAULT_KPI_TARGETS.maxImportSurchargePercent}%`,
-      progress: Math.min(
-        100,
-        Math.max(0, (kpis.averageImportSurchargePercent / (DEFAULT_KPI_TARGETS.maxImportSurchargePercent * 1.5)) * 100)
-      ),
+      progress:
+        kpis.averageImportSurchargePercent === null
+          ? 0
+          : Math.min(
+              100,
+              Math.max(
+                0,
+                (kpis.averageImportSurchargePercent / (DEFAULT_KPI_TARGETS.maxImportSurchargePercent * 1.5)) * 100
+              )
+            ),
       ok: kpis.meetsImportTarget,
-      statusText: kpis.meetsImportTarget ? 'Dentro del límite' : 'Excede meta',
+      statusText:
+        kpis.meetsImportTarget === null
+          ? 'Sin embarques'
+          : kpis.meetsImportTarget
+            ? 'Dentro del límite'
+            : 'Excede meta',
     },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Page Title & Primary Action */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      {/* Page Title & Period Filter */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[#0F172A]">
             Resumen Ejecutivo Operativo
           </h1>
           <p className="mt-0.5 text-xs text-[#64748B]">
-            Consolidado comercial, inventario, logística de despachos e importaciones · Periodo Noviembre 2026
+            Indicadores calculados en tiempo real desde registros persistidos · Periodo: {kpis.range.label}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-md bg-slate-100 p-1" role="group" aria-label="Filtro de periodo">
+            {PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setPeriodPreset(opt.value)}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  periodPreset === opt.value
+                    ? 'bg-white text-[#0F172A] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <Button variant="outline" size="sm" onClick={() => navigate('reportes')}>
             Ver reportes BI
           </Button>
@@ -149,29 +208,42 @@ export function DashboardPage() {
 
       {/* 6 Executive KPI Grid */}
       <section aria-label="Indicadores clave de gestión" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <Card>
+        <Card data-testid="kpi-sales">
           <CardContent className="p-4">
-            <p className="text-xs font-medium text-[#64748B]">Ventas del mes (Nov 2026)</p>
+            <p className="text-xs font-medium text-[#64748B]">Ventas del periodo ({kpis.range.label})</p>
             <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-[#0F172A] tabular-nums">
-              {formatPEN(kpis.monthlySalesPEN, 0)}
+              {formatPEN(kpis.periodSalesPEN, 0)}
             </p>
             <p className="mt-1.5 text-xs text-[#64748B] tabular-nums">
-              Mes anterior: {formatPEN(kpis.previousMonthSalesPEN, 0)}
+              Periodo previo: {formatPEN(kpis.previousPeriodSalesPEN, 0)} · {kpis.ordersInPeriodCount} pedido(s)
             </p>
           </CardContent>
         </Card>
 
-        <Card>
+        <Card data-testid="kpi-growth">
           <CardContent className="p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-[#64748B]">Crecimiento de ventas</p>
-              <StatusTag tone={kpis.meetsGrowthTarget ? 'success' : 'warning'}>
-                {kpis.meetsGrowthTarget ? 'Sobre meta' : 'Bajo meta'}
+              <StatusTag
+                tone={
+                  kpis.meetsGrowthTarget === null
+                    ? 'neutral'
+                    : kpis.meetsGrowthTarget
+                      ? 'success'
+                      : 'warning'
+                }
+              >
+                {kpis.meetsGrowthTarget === null
+                  ? 'Sin base'
+                  : kpis.meetsGrowthTarget
+                    ? 'Sobre meta'
+                    : 'Bajo meta'}
               </StatusTag>
             </div>
             <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-[#0F172A] tabular-nums">
-              {kpis.salesGrowthPercent >= 0 ? '+' : ''}
-              {formatPercent(kpis.salesGrowthPercent)}
+              {kpis.salesGrowthPercent === null
+                ? 'Sin datos'
+                : `${kpis.salesGrowthPercent >= 0 ? '+' : ''}${formatPercent(kpis.salesGrowthPercent)}`}
             </p>
             <p className="mt-1.5 text-xs text-[#64748B]">
               Meta referencial: ≥ {DEFAULT_KPI_TARGETS.salesGrowthPercent}% mensual
@@ -179,7 +251,7 @@ export function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card data-testid="kpi-active-orders">
           <CardContent className="p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-[#64748B]">Pedidos activos</p>
@@ -200,7 +272,7 @@ export function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card data-testid="kpi-critical-stock">
           <CardContent className="p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-[#64748B]">Productos con stock crítico</p>
@@ -217,36 +289,62 @@ export function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card data-testid="kpi-otif">
           <CardContent className="p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-[#64748B]">Entregas puntuales (OTIF)</p>
-              <StatusTag tone={kpis.meetsOnTimeTarget ? 'success' : 'warning'}>
-                {kpis.meetsOnTimeTarget ? 'En meta' : 'Debajo de 95%'}
+              <StatusTag
+                tone={
+                  kpis.meetsOnTimeTarget === null
+                    ? 'neutral'
+                    : kpis.meetsOnTimeTarget
+                      ? 'success'
+                      : 'warning'
+                }
+              >
+                {kpis.meetsOnTimeTarget === null
+                  ? 'Sin entregas'
+                  : kpis.meetsOnTimeTarget
+                    ? 'En meta'
+                    : 'Debajo de 95%'}
               </StatusTag>
             </div>
             <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-[#0F172A] tabular-nums">
-              {formatPercent(kpis.onTimeDeliveryPercent)}
+              {kpis.onTimeDeliveryPercent === null ? 'Sin datos' : formatPercent(kpis.onTimeDeliveryPercent)}
             </p>
             <p className="mt-1.5 text-xs text-[#64748B]">
-              Meta referencial: ≥ {DEFAULT_KPI_TARGETS.onTimeDeliveryPercent}% según fecha prometida
+              {kpis.onTimeCount}/{kpis.deliveredCount} entregados a tiempo · Meta ≥ {DEFAULT_KPI_TARGETS.onTimeDeliveryPercent}%
             </p>
           </CardContent>
         </Card>
 
-        <Card>
+        <Card data-testid="kpi-import-surcharge">
           <CardContent className="p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-[#64748B]">Sobrecosto de importación</p>
-              <StatusTag tone={kpis.meetsImportTarget ? 'success' : 'error'}>
-                {kpis.meetsImportTarget ? 'Controlado' : 'Excede 10%'}
+              <StatusTag
+                tone={
+                  kpis.meetsImportTarget === null
+                    ? 'neutral'
+                    : kpis.meetsImportTarget
+                      ? 'success'
+                      : 'error'
+                }
+              >
+                {kpis.meetsImportTarget === null
+                  ? 'Sin embarques'
+                  : kpis.meetsImportTarget
+                    ? 'Controlado'
+                    : 'Excede 10%'}
               </StatusTag>
             </div>
             <p className="mt-2 font-mono text-2xl font-semibold tracking-tight text-[#0F172A] tabular-nums">
-              {formatPercent(kpis.averageImportSurchargePercent)}
+              {kpis.averageImportSurchargePercent === null
+                ? 'Sin datos'
+                : formatPercent(kpis.averageImportSurchargePercent)}
             </p>
             <p className="mt-1.5 text-xs text-[#64748B]">
-              Meta referencial: máximo {DEFAULT_KPI_TARGETS.maxImportSurchargePercent}% sobre valor FOB
+              {kpis.shipmentsCount} embarque(s) en periodo · Meta ≤ {DEFAULT_KPI_TARGETS.maxImportSurchargePercent}% sobre FOB
             </p>
           </CardContent>
         </Card>
@@ -277,14 +375,19 @@ export function DashboardPage() {
                   <div
                     className={cn(
                       'h-full rounded-sm transition-all duration-300',
-                      item.ok ? 'bg-[#16A34A]' : 'bg-[#F97316]'
+                      item.ok === null ? 'bg-slate-300' : item.ok ? 'bg-[#16A34A]' : 'bg-[#F97316]'
                     )}
                     style={{ width: `${item.progress}%` }}
                   />
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-[#64748B]">
                   <span>{item.targetLabel}</span>
-                  <span className={cn('font-medium', item.ok ? 'text-[#16A34A]' : 'text-amber-700')}>
+                  <span
+                    className={cn(
+                      'font-medium',
+                      item.ok === null ? 'text-slate-500' : item.ok ? 'text-[#16A34A]' : 'text-amber-700'
+                    )}
+                  >
                     {item.statusText}
                   </span>
                 </div>
@@ -300,60 +403,67 @@ export function DashboardPage() {
           <CardHeader>
             <div>
               <CardTitle>Evolución de ventas mensuales (PEN)</CardTitle>
-              <CardDescription>Facturación consolidada frente a meta mensual comercial</CardDescription>
+              <CardDescription>Calculado dinámicamente desde pedidos persistidos no cancelados</CardDescription>
             </div>
-            <span className="text-xs text-[#64748B]">Jun 2026 – Nov 2026</span>
+            <span className="text-xs text-[#64748B]">{series6m.length} mes(es)</span>
           </CardHeader>
           <CardContent className="pt-4">
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={dataset.monthlyMetrics} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                  <XAxis
-                    dataKey="monthLabel"
-                    tick={{ fontSize: 12, fill: '#64748B' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: '#64748B' }}
-                    axisLine={false}
-                    tickLine={false}
-                    tickFormatter={(v) => `S/ ${Math.round(v / 1000)}k`}
-                    width={62}
-                  />
-                  <Tooltip
-                    formatter={(val: unknown, name: unknown) => [
-                      formatPEN(Number(val ?? 0), 0),
-                      name === 'salesPEN' ? 'Ventas reales' : 'Meta mensual',
-                    ]}
-                    contentStyle={{
-                      borderRadius: '6px',
-                      border: '1px solid #E2E8F0',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="targetSalesPEN"
-                    name="targetSalesPEN"
-                    stroke="#94A3B8"
-                    strokeWidth={1.5}
-                    strokeDasharray="4 4"
-                    fill="transparent"
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="salesPEN"
-                    name="salesPEN"
-                    stroke="#14283F"
-                    strokeWidth={2}
-                    fill="#14283F"
-                    fillOpacity={0.08}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
+            {series6m.length === 0 ? (
+              <EmptyState
+                title="Sin ventas en el periodo"
+                description="No hay pedidos vigentes registrados en el rango seleccionado."
+              />
+            ) : (
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={series6m} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                    <XAxis
+                      dataKey="monthLabel"
+                      tick={{ fontSize: 12, fill: '#64748B' }}
+                      axisLine={{ stroke: '#E2E8F0' }}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fontSize: 11, fill: '#64748B' }}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(v) => `S/ ${Math.round(v / 1000)}k`}
+                      width={62}
+                    />
+                    <Tooltip
+                      formatter={(val: unknown, name: unknown) => [
+                        formatPEN(Number(val ?? 0), 0),
+                        name === 'salesPEN' ? 'Ventas reales' : 'Meta ref. (+15%)',
+                      ]}
+                      contentStyle={{
+                        borderRadius: '6px',
+                        border: '1px solid #E2E8F0',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="targetSalesPEN"
+                      name="targetSalesPEN"
+                      stroke="#94A3B8"
+                      strokeWidth={1.5}
+                      strokeDasharray="4 4"
+                      fill="transparent"
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="salesPEN"
+                      name="salesPEN"
+                      stroke="#14283F"
+                      strokeWidth={2}
+                      fill="#14283F"
+                      fillOpacity={0.08}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </CardContent>
         </Card>
 
